@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as planner from "../app/lib/financePlanner.mjs";
 import * as presentation from "../app/lib/financePlanPresentation.mjs";
+import * as filters from "../app/lib/financePlannerFilters.mjs";
 import * as insights from "../app/lib/financeInsights.mjs";
 import * as accountPlan from "../app/lib/financeAccountPlan.mjs";
 import * as livePlanner from "../app/lib/financeLivePlanner.mjs";
@@ -41,6 +42,7 @@ function loadComponent(filename, reactOverride) {
     if (specifier.endsWith(".css")) return {};
     if (specifier === "../lib/financePlanner.mjs") return planner;
     if (specifier === "../lib/financePlanPresentation.mjs") return presentation;
+    if (specifier === "../lib/financePlannerFilters.mjs") return filters;
     if (specifier === "../lib/financeInsights.mjs") return insights;
     if (specifier === "../lib/financeAccountPlan.mjs") return accountPlan;
     if (specifier === "../lib/financeLivePlanner.mjs") return livePlanner;

@@ -196,8 +196,12 @@ The finance workspace separates recorded activity from your plans:
   the same day. The saved order is shared across devices, and running balances
   follow that sequence. Clear search and status filters before reordering;
   the starting balances row stays first and dates stay chronological.
-  Search or filter **All / Upcoming / Recorded /
-  Overdue** without changing calculated balances. **Reserves & planning notes**
+  Search by transaction name, category, merchant, or account, or choose a specific
+  transaction account (including either side of a transfer). **More filters** adds
+  inclusive dates, category, currency, and repeating or one-time activity within the
+  loaded timeline. Combine these with status filters and use **Clear filters** to
+  reset rows while keeping account column choices. Calculated balances stay intact.
+  **Reserves & planning notes**
   below the table contains statement, reserve, conversion, and matching evidence.
   Each transaction's menu sits beside its description and includes recording,
   editing, and deletion where available.
