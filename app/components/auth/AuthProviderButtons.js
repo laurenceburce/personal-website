@@ -45,6 +45,7 @@ export default function AuthProviderButtons({
   onSignInError,
   onStatusChange,
   allowedProviders,
+  showLabels = false,
   className = "auth-provider-list"
 }) {
   const [providers, setProviders] = useState(null);
@@ -118,6 +119,7 @@ export default function AuthProviderButtons({
             }}
           >
             {PROVIDER_ICONS[provider.id] ?? <span>{label[0]}</span>}
+            {showLabels && <span>{signingInProvider === provider.id ? `Opening ${label}…` : `Continue with ${label}`}</span>}
           </button>
         );
       })}

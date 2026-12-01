@@ -45,15 +45,16 @@ import {
 import "./finance.css";
 import "./finance-workspace.css";
 import "./finance-live-planner.css";
+import "./finance-design.css";
 
 const NAV = [
-  { id: "home", label: "Overview", icon: "grid" },
-  { id: "bills", label: "Bills", icon: "receipt" },
-  { id: "spending", label: "Spending plan", icon: "chart" },
-  { id: "plans", label: "Live planner", icon: "calendar" },
-  { id: "transactions", label: "Transactions", icon: "exchange" },
-  { id: "accounts", label: "Bank accounts", icon: "bank" },
-  { id: "settings", label: "Salary & settings", icon: "settings" },
+  { id: "home", label: "Overview", icon: "grid", group: "Everyday", description: "Your money at a glance" },
+  { id: "transactions", label: "Transactions", icon: "exchange", description: "Track income & spending" },
+  { id: "accounts", label: "Bank accounts", icon: "bank", description: "Balances & connections" },
+  { id: "bills", label: "Bills", icon: "receipt", group: "Plan ahead", description: "Payments & annual reserves" },
+  { id: "spending", label: "Spending plan", icon: "chart", description: "Give each payday a purpose" },
+  { id: "plans", label: "Live planner", icon: "calendar", description: "See your upcoming cash flow" },
+  { id: "settings", label: "Salary & settings", icon: "settings", group: "Workspace", description: "Income & payday schedule" },
 ];
 const TAB_ALIASES = {
   profile: "accounts",
@@ -74,11 +75,11 @@ const PAGE_COPY = {
     "See what came in, what went out, and where your plan stands.",
   ],
   bills: [
-    "Everything that’s due.",
-    "Monthly bills, payday payments, and annual commitments, all accounted for.",
+    "Bills & subscriptions",
+    "Keep track of what’s due and set money aside for what’s ahead.",
   ],
   spending: [
-    "Give every payday a plan.",
+    "Your spending plan",
     "Know what to set aside and what’s yours to spend.",
   ],
   plans: [
@@ -86,15 +87,15 @@ const PAGE_COPY = {
     "Today’s balances. Upcoming payments. A clearer view of what’s next.",
   ],
   transactions: [
-    "Your money in motion",
+    "Transactions",
     "Quickly record one-time income and expenses, alongside your bank activity.",
   ],
   accounts: [
-    "Your connected accounts",
-    "Bring your bank balances and transactions into one place.",
+    "Your accounts, together",
+    "See your balances, manage connections, and track manual accounts.",
   ],
   settings: [
-    "Make the plan yours",
+    "Salary & settings",
     "Update your salary, payday schedule, and conversion settings.",
   ],
 };
@@ -159,6 +160,7 @@ function Icon({ name, size = 20 }) {
     ),
     arrow: <path d="M5 12h14m-5-5 5 5-5 5" />,
     plus: <path d="M12 5v14M5 12h14" />,
+    menu: <path d="M4 6h16M4 12h16M4 18h16" />,
     edit: (
       <>
         <path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15l-1 5Z" />
@@ -469,102 +471,108 @@ function SalaryEditor({
         onSave({ ...draft, amount: amount(draft.amount) });
       }}
     >
-      <div className="fp-salary-inputs">
-        <Field label="Monthly salary">
-          <div className="fp-money-input">
-            <span>{draft.currency === "PHP" ? "₱" : "$"}</span>
-            <FinanceNumberInput
-              aria-label="Monthly salary"
-              inputMode="decimal"
-              min="0"
-              max="999999999"
-              step="0.01"
-              required
-              value={draft.amount}
-              onChange={(e) => set("amount", e.target.value)}
+      <fieldset className="fp-settings-fieldset">
+        <legend>Income details</legend>
+        <div className="fp-salary-inputs">
+          <Field label="Monthly salary">
+            <div className="fp-money-input">
+              <span>{draft.currency === "PHP" ? "₱" : "$"}</span>
+              <FinanceNumberInput
+                aria-label="Monthly salary"
+                inputMode="decimal"
+                min="0"
+                max="999999999"
+                step="0.01"
+                required
+                value={draft.amount}
+                onChange={(e) => set("amount", e.target.value)}
+              />
+            </div>
+          </Field>
+          <Field label="Paid in">
+            <CurrencySelect
+              value={draft.currency}
+              onChange={(value) =>
+                setDraft((current) => ({
+                  ...current,
+                  currency: value,
+                  accountId: null,
+                }))
+              }
             />
-          </div>
-        </Field>
-        <Field label="Paid in">
-          <CurrencySelect
-            value={draft.currency}
-            onChange={(value) =>
-              setDraft((current) => ({
-                ...current,
-                currency: value,
-                accountId: null,
-              }))
-            }
-          />
-        </Field>
-      </div>
-      <Field label="Salary receiving account">
-        <FinanceAccountSelect
-          accounts={accounts.filter(
-            (account) => !["credit", "loan"].includes(account.type),
-          )}
-          value={draft.accountId}
-          currency={draft.currency}
-          onChange={(value) => set("accountId", value)}
-        />
-      </Field>
-      <div className="fp-salary-converted">
-        <Icon name="refresh" size={16} />
-        <span>
-          That’s{" "}
-          <strong>
-            {money(
-              convert(
-                draft.amount,
-                draft.currency,
-                draft.currency === "USD" ? "PHP" : "USD",
-                rate,
-              ),
-              draft.currency === "USD" ? "PHP" : "USD",
-            )}
-          </strong>{" "}
-          per month
-        </span>
-      </div>
-      <div className="fp-form-grid">
-        <Field label="Pay frequency">
-          <select
-            value={draft.payFrequency}
-            onChange={(e) => set("payFrequency", e.target.value)}
-          >
-            <option value="biweekly">Every 2 weeks · 14 days apart</option>
-            <option value="semimonthly">Twice a month · fixed dates</option>
-          </select>
-        </Field>
-        <Field
-          label="First payday / schedule anchor"
-          hint="Every-two-weeks schedules repeat exactly 14 days from this date."
-        >
-          <input
-            type="date"
-            required
-            value={draft.firstPayDate}
-            onChange={(e) => set("firstPayDate", e.target.value)}
-          />
-        </Field>
-      </div>
-      <div className="fp-payday-preview" aria-live="polite">
-        <strong>Next paydays</strong>
-        <div>
-          {upcomingPaydays.map((payday) => (
-            <span key={payday.date}>
-              {formatDate(payday.date, { year: "numeric" })}
-              <small>{money(payday.amount, payday.currency)}</small>
-            </span>
-          ))}
+          </Field>
         </div>
-        {changed && (
-          <small>
-            Save your salary and schedule to apply these dates to every budget
-            plan.
-          </small>
-        )}
-      </div>
+        <Field label="Salary receiving account">
+          <FinanceAccountSelect
+            accounts={accounts.filter(
+              (account) => !["credit", "loan"].includes(account.type),
+            )}
+            value={draft.accountId}
+            currency={draft.currency}
+            onChange={(value) => set("accountId", value)}
+          />
+        </Field>
+        <div className="fp-salary-converted">
+          <Icon name="refresh" size={16} />
+          <span>
+            That’s{" "}
+            <strong>
+              {money(
+                convert(
+                  draft.amount,
+                  draft.currency,
+                  draft.currency === "USD" ? "PHP" : "USD",
+                  rate,
+                ),
+                draft.currency === "USD" ? "PHP" : "USD",
+              )}
+            </strong>{" "}
+            per month
+          </span>
+        </div>
+      </fieldset>
+      <fieldset className="fp-settings-fieldset">
+        <legend>Payday schedule</legend>
+        <div className="fp-form-grid">
+          <Field label="Pay frequency">
+            <select
+              value={draft.payFrequency}
+              onChange={(e) => set("payFrequency", e.target.value)}
+            >
+              <option value="biweekly">Every 2 weeks · 14 days apart</option>
+              <option value="semimonthly">Twice a month · fixed dates</option>
+            </select>
+          </Field>
+          <Field
+            label="First payday / schedule anchor"
+            hint="Every-two-weeks schedules repeat exactly 14 days from this date."
+          >
+            <input
+              type="date"
+              required
+              value={draft.firstPayDate}
+              onChange={(e) => set("firstPayDate", e.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="fp-payday-preview" aria-live="polite">
+          <strong>Next paydays</strong>
+          <div>
+            {upcomingPaydays.map((payday) => (
+              <span key={payday.date}>
+                {formatDate(payday.date, { year: "numeric" })}
+                <small>{money(payday.amount, payday.currency)}</small>
+              </span>
+            ))}
+          </div>
+          {changed && (
+            <small>
+              Save your salary and schedule to apply these dates to every budget
+              plan.
+            </small>
+          )}
+        </div>
+      </fieldset>
       <div className="fp-form-footer">
         <small>
           {draft.payFrequency === "biweekly"
@@ -1383,6 +1391,7 @@ export default function FinanceAppClient({
 
   return (
     <div className="fp-app" data-view={tab}>
+      <a className="fp-skip-link" href="#finance-main">Skip to main content</a>
       <aside className="fp-sidebar">
         <a
           className="fp-brand"
@@ -1392,23 +1401,22 @@ export default function FinanceAppClient({
           <span>
             <Icon name="wallet" size={24} />
           </span>
-          <div>
-            personal<span>FINANCE</span>
-          </div>
+          <div>Personal Finance<span>PRIVATE WORKSPACE</span></div>
         </a>
-        <p className="fp-nav-label">YOUR WORKSPACE</p>
         <nav aria-label="Finance navigation">
           {NAV.map((item) => (
-            <button
-              key={item.id}
-              aria-current={tab === item.id ? "page" : undefined}
-              className={tab === item.id ? "active" : ""}
-              onClick={() => navigate(item.id)}
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-              {tab === item.id && <i />}
-            </button>
+            <div className="fp-nav-item" key={item.id}>
+              {item.group && <p className="fp-nav-label">{item.group}</p>}
+              <button
+                type="button"
+                aria-current={tab === item.id ? "page" : undefined}
+                className={tab === item.id ? "active" : ""}
+                onClick={() => navigate(item.id)}
+              >
+                <Icon name={item.icon} />
+                <span className="fp-nav-copy"><span>{item.label}</span><small>{item.description}</small></span>
+              </button>
+            </div>
           ))}
         </nav>
         <div className="fp-sidebar-bottom">
@@ -1431,20 +1439,43 @@ export default function FinanceAppClient({
             />
           </div>
           <a className="fp-back-link" href="/">
-            ← Back to portfolio
+            <Icon name="globe" size={16} /> Back to portfolio
           </a>
         </div>
       </aside>
       <div className="fp-main">
         <header className="fp-topbar">
-          <span>
+          <details className="fp-mobile-menu" onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.currentTarget.removeAttribute("open");
+              event.currentTarget.querySelector("summary").focus();
+            }
+          }}>
+            <summary aria-label={`Navigate finance: ${activeNav.label}`}><Icon name="menu" size={20} /><span>{activeNav.label}</span></summary>
+            <nav aria-label="Mobile finance navigation">
+              {NAV.map((item) => (
+                <div key={item.id}>
+                  {item.group && <p>{item.group}</p>}
+                  <button type="button" aria-current={tab === item.id ? "page" : undefined}
+                    onClick={(event) => {
+                      navigate(item.id);
+                      const menu = event.currentTarget.closest("details");
+                      menu.removeAttribute("open");
+                      menu.querySelector("summary").focus();
+                    }}>
+                    <Icon name={item.icon} size={20} /><span>{item.label}</span>
+                  </button>
+                </div>
+              ))}
+            </nav>
+          </details>
+          <span className="fp-breadcrumb">
             <span className="fp-breadcrumb-prefix">My workspace /</span>{" "}
             <strong>{activeNav.label}</strong>
           </span>
           <div>
             {tab !== "plans" && <Button
               icon="plus"
-              variant="primary"
               className="fp-quick-add"
               onClick={() => open({ type: "transaction" })}
               disabled={!activity.configured}
@@ -1470,10 +1501,10 @@ export default function FinanceAppClient({
             </span>
           </div>
         </header>
-        <main className="fp-content" id="finance-main">
+        <main className="fp-content" id="finance-main" tabIndex={-1}>
           <div className="fp-page-heading">
             <div>
-              <p className="fp-eyebrow">PERSONAL FINANCE</p>
+              <p className="fp-eyebrow">{tab === "plans" || tab === "spending" || tab === "bills" ? "PLAN WITH CONFIDENCE" : "YOUR PERSONAL WORKSPACE"}</p>
               <h1>{pageCopy[0]}</h1>
               <p>{pageCopy[1]}</p>
             </div>
@@ -1493,6 +1524,10 @@ export default function FinanceAppClient({
                 disabled={!state.configured}
               >
                 Add transaction
+              </Button>
+            ) : tab === "spending" ? (
+              <Button icon="plus" variant="primary" onClick={() => open({ type: "allocation" })} disabled={!state.configured}>
+                Add allocation
               </Button>
             ) : (
               <span className="fp-heading-icon">
@@ -1562,21 +1597,20 @@ export default function FinanceAppClient({
                       />
                     </Field>
                   )}
-                  <div
-                    className="fp-display-currency"
-                    role="group"
-                    aria-label="Display currency"
-                  >
-                    {["USD", "PHP"].map((currency) => (
-                      <button
-                        key={currency}
-                        type="button"
-                        aria-pressed={displayCurrency === currency}
-                        onClick={() => setDisplayCurrency(currency)}
-                      >
-                        {currency}
-                      </button>
-                    ))}
+                  <div className="fp-currency-control">
+                    <span>Display currency</span>
+                    <div className="fp-display-currency" role="group" aria-label="Display currency">
+                      {["USD", "PHP"].map((currency) => (
+                        <button
+                          key={currency}
+                          type="button"
+                          aria-pressed={displayCurrency === currency}
+                          onClick={() => setDisplayCurrency(currency)}
+                        >
+                          {currency}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
                 <Button
@@ -1689,7 +1723,7 @@ export default function FinanceAppClient({
               <section className="fp-card fp-salary-card">
                 <div className="fp-card-heading">
                   <div>
-                    <span className="fp-section-number">01</span>
+                    <span className="fp-panel-icon"><Icon name="wallet" size={20} /></span>
                     <h2>Your monthly salary</h2>
                   </div>
                   <span className="fp-label-pill">USD ⇄ PHP</span>
@@ -1726,6 +1760,17 @@ export default function FinanceAppClient({
                 <Button icon="bank" onClick={() => navigate("accounts")}>
                   Manage bank connections
                 </Button>
+                <div className="fp-settings-links" aria-label="Related finance settings">
+                  <Button icon="receipt" onClick={() => navigate("bills")}>
+                    <span>Manage your bills<small>Due dates, payment accounts & annual reserves</small></span>
+                  </Button>
+                  <Button icon="chart" onClick={() => navigate("spending")}>
+                    <span>Review your spending plan<small>Set aside money for each payday</small></span>
+                  </Button>
+                  <Button icon="calendar" onClick={() => navigate("plans")}>
+                    <span>Open your live planner<small>See how your upcoming balances change</small></span>
+                  </Button>
+                </div>
                 {!document.bills.length && (
                   <div className="fp-settings-example">
                     <h3>Start with your workbook</h3>
@@ -1880,89 +1925,109 @@ export default function FinanceAppClient({
           )}
 
           {tab === "spending" && (
-            <div className="fp-spending-layout">
-              <section className="fp-card fp-spending-card">
-                <div className="fp-card-heading">
-                  <div>
-                    <span className="fp-section-number">01</span>
-                    <h2>
-                      {isBiweekly ? "Biweekly" : "Twice-monthly"} spending plan
-                    </h2>
-                  </div>
-                  <span className="fp-label-pill">All totals in USD</span>
+            <>
+              <div className="fp-payday-snapshot" aria-label="Payday summary">
+                <div>
+                  <span>Income each payday</span>
+                  <strong>{money(summary.incomePerPeriodUsd)}</strong>
+                  <small>{isBiweekly ? "Every 2 weeks · 26 paydays a year" : "Twice a month · 24 paydays a year"}</small>
                 </div>
-                <SpendingTable
-                  document={document}
-                  accounts={accounts}
-                  summary={summary}
-                  rate={rate}
-                  onAdd={() => open({ type: "allocation" })}
-                  onEdit={(row) => open({ type: "allocation", row })}
-                  onDelete={(row) =>
-                    open({ type: "delete", collection: "allocations", row })
-                  }
-                />
-              </section>
-              <aside className="fp-spending-notes">
-                <div className="fp-info-card">
-                  <span>
-                    <Icon name="chart" />
-                  </span>
-                  <div>
-                    <h3>Built around your payday</h3>
-                    <p>
-                      {isBiweekly
-                        ? "Your monthly salary and bills are annualized, then divided across 26 pay periods."
-                        : "Your monthly salary and bills are split across 2 pay periods each month (24 per year)."}{" "}
-                      Every-payday bills use the full amount you enter on each
-                      payday.
-                    </p>
-                    <Button variant="text" onClick={() => navigate("settings")}>
-                      Change pay frequency <Icon name="arrow" size={15} />
-                    </Button>
-                  </div>
+                <div>
+                  <span>Bills & allocations</span>
+                  <strong>{money(summary.incomePerPeriodUsd - summary.unallocatedPerPeriodUsd)}</strong>
+                  <small>Including annual bill contributions</small>
                 </div>
-                <div className="fp-info-card">
-                  <span>
-                    <Icon name="globe" />
-                  </span>
-                  <div>
-                    <h3>Two currencies, one clear total</h3>
-                    <p>
-                      PHP bills are converted at {rateMoney(rate)} per dollar.
-                      Annual set-asides use only the amount still to fund after
-                      your saved balances for the next payment, divided across
-                      the salary paydays left before it is due. Meeting today’s
-                      savings target keeps you on track; contributions continue
-                      until the next payment is funded. The annual row shows the
-                      monthly total, with the payday deduction underneath.
-                      Remaining funds use the payday deduction.
-                    </p>
-                  </div>
+                <div className={summary.unallocatedPerPeriodUsd < 0 ? "fp-payday-over-budget" : "fp-payday-available"}>
+                  <span>Left to spend each payday</span>
+                  <strong>{money(summary.unallocatedPerPeriodUsd)}</strong>
+                  <small>{summary.unallocatedPerPeriodUsd < 0 ? "Review your bills or allocations" : "After your planned commitments"}</small>
                 </div>
-                <div className="fp-mini-summary">
-                  <span>Allocated each payday</span>
-                  <strong>
-                    {money(
-                      summary.incomePerPeriodUsd -
-                        summary.unallocatedPerPeriodUsd,
-                    )}
-                  </strong>
-                  <div className="fp-progress">
-                    <span
-                      style={{
-                        width: `${Math.max(0, Math.min(100, summary.incomePerPeriodUsd ? ((summary.incomePerPeriodUsd - summary.unallocatedPerPeriodUsd) / summary.incomePerPeriodUsd) * 100 : 0))}%`,
-                      }}
-                    />
+              </div>
+              <div className="fp-spending-layout">
+                <section className="fp-card fp-spending-card">
+                  <div className="fp-card-heading">
+                    <div>
+                      <span className="fp-panel-icon"><Icon name="chart" size={20} /></span>
+                      <h2>
+                        {isBiweekly ? "Biweekly" : "Twice-monthly"} spending plan
+                      </h2>
+                    </div>
+                    <span className="fp-label-pill">All totals in USD</span>
                   </div>
-                  <small>
-                    {summary.unallocatedPerPeriodUsd < 0
-                      ? "Your plan exceeds your income. Adjust bills or allocations."
-                      : `${money(summary.unallocatedPerPeriodUsd)} available for everything else.`}
-                  </small>
-                </div>
-              </aside>
-            </div>
+                  <SpendingTable
+                    document={document}
+                    accounts={accounts}
+                    summary={summary}
+                    rate={rate}
+                    onAdd={() => open({ type: "allocation" })}
+                    onEdit={(row) => open({ type: "allocation", row })}
+                    onDelete={(row) =>
+                      open({ type: "delete", collection: "allocations", row })
+                    }
+                  />
+                </section>
+                <aside className="fp-spending-notes">
+                  <div className="fp-info-card">
+                    <span>
+                      <Icon name="chart" />
+                    </span>
+                    <div>
+                      <h3>Built around your payday</h3>
+                      <p>
+                        {isBiweekly
+                          ? "Your monthly salary and bills are annualized, then divided across 26 pay periods."
+                          : "Your monthly salary and bills are split across 2 pay periods each month (24 per year)."}{" "}
+                        Every-payday bills use the full amount you enter on each
+                        payday.
+                      </p>
+                      <Button variant="text" onClick={() => navigate("settings")}>Change pay frequency</Button>
+                    </div>
+                  </div>
+                  <div className="fp-info-card">
+                    <span>
+                      <Icon name="globe" />
+                    </span>
+                    <div>
+                      <h3>Two currencies, one clear total</h3>
+                      <details className="fp-spending-explanation">
+                        <summary>How annual contributions work</summary>
+                        <p>
+                        PHP bills are converted at {rateMoney(rate)} per dollar.
+                        Annual set-asides use only the amount still to fund after
+                        your saved balances for the next payment, divided across
+                        the salary paydays left before it is due. Meeting today’s
+                        savings target keeps you on track; contributions continue
+                        until the next payment is funded. The annual row shows the
+                        monthly total, with the payday deduction underneath.
+                        Remaining funds use the payday deduction.
+                        </p>
+                      </details>
+                    </div>
+                  </div>
+                  <div className="fp-mini-summary">
+                    <span>Allocated each payday</span>
+                    <strong>
+                      {money(
+                        summary.incomePerPeriodUsd -
+                          summary.unallocatedPerPeriodUsd,
+                      )}
+                    </strong>
+                    <div className="fp-progress">
+                      <span
+                        style={{
+                          width: `${Math.max(0, Math.min(100, summary.incomePerPeriodUsd ? ((summary.incomePerPeriodUsd - summary.unallocatedPerPeriodUsd) / summary.incomePerPeriodUsd) * 100 : 0))}%`,
+                        }}
+                      />
+                    </div>
+                    <small>
+                      {summary.unallocatedPerPeriodUsd < 0
+                        ? "Your plan exceeds your income. Adjust bills or allocations."
+                        : `${money(summary.unallocatedPerPeriodUsd)} available for everything else.`}
+                    </small>
+                  </div>
+                </aside>
+              </div>
+            </>
           )}
 
           {tab === "plans" && (

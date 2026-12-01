@@ -379,6 +379,10 @@ export function BillForm({
   };
   return (
     <form className="fp-form fb-form" onSubmit={submit}>
+      <div className="fb-form-section-heading">
+        <h3>Bill details</h3>
+        <p>Start with the name and the amount you pay.</p>
+      </div>
       <Field label="Item">
         <input
           required
@@ -493,6 +497,10 @@ export function BillForm({
           />
         </Field>
       )}
+      <div className="fb-form-section-heading">
+        <h3>Payment schedule</h3>
+        <p>Choose when this bill belongs in your plan.</p>
+      </div>
       <div className="fp-form-grid">
         <Field label="Repeats">
           <select
@@ -627,6 +635,10 @@ export function BillForm({
           </small>
         </fieldset>
       )}
+      <div className="fb-form-section-heading">
+        <h3>Accounts & payment</h3>
+        <p>Optional details help make account forecasts more accurate.</p>
+      </div>
       <Field
         label="Pay from account (optional)"
         hint="Used for scheduled bill payments and account forecasts."
@@ -723,6 +735,7 @@ export function BillsTable({
   onDelete,
   asOf = localDate(),
 }) {
+  const [showDetails, setShowDetails] = useState(false);
   const annual = cadence === "annual";
   const payday = cadence === "payday";
   const hasPaydayBills =
@@ -748,7 +761,7 @@ export function BillsTable({
     !(cadence === "monthly" && (summary.annualUsd > 0 || hasPaydayBills))
   )
     return (
-      <div className="fp-empty">
+      <div className="fp-empty fb-empty">
         <span className="fp-empty-icon">
           <Icon name="receipt" size={27} />
         </span>
@@ -819,7 +832,31 @@ export function BillsTable({
         ),
     );
   return (
-    <div className="fb-bills">
+    <div className={`fb-bills ${showDetails ? "fb-show-details" : "fb-simple-view"}`}>
+      <div className="fb-table-toolbar">
+        <div>
+          <span className="fb-section-kicker">{bills.length} {bills.length === 1 ? "bill" : "bills"} in this schedule</span>
+          <p>{annual
+            ? "Build savings for each payment, one payday at a time."
+            : payday
+              ? "One full payment each time your salary arrives."
+              : "Your regular payments, with annual savings included."}</p>
+        </div>
+        {annual && <Button aria-pressed={showDetails} onClick={() => setShowDetails((value) => !value)}>
+          {showDetails ? "Hide payment & target details" : "Show payment & target details"}
+        </Button>}
+      </div>
+      <div className="fb-schedule-summary" aria-label="Bill schedule summary">
+        <div>
+          <span>{annual ? "Annual cost" : payday ? "Each payday" : "Monthly commitment"}</span>
+          <strong>{money(annual ? summary.annualUsd : payday ? paydayTotalUsd : summary.monthlyCommitmentsUsd)}</strong>
+          <small>{money(annual ? summary.annualPhp : payday ? paydayTotalPhp : summary.monthlyCommitmentsPhp, "PHP")} equivalent</small>
+        </div>
+        {annual ? <>
+          <div><span>Set aside each payday</span><strong>{money(summary.annualPerPeriodUsd)}</strong><small>{money(summary.annualPerPeriodPhp, "PHP")} equivalent</small></div>
+          <div><span>Already saved</span><strong>{money(balanceTotal("saved", "USD"))}</strong><small>{money(balanceTotal("saved", "PHP"), "PHP")} equivalent</small></div>
+        </> : <div className="fb-summary-help"><Icon name="receipt" size={22} /><p>{payday ? "Dates follow your salary schedule automatically. Update that schedule in Salary & settings." : "Amounts use the currency you pay in. Both currencies are shown so you can compare at a glance."}</p></div>}
+      </div>
       <div className="fp-table-wrap">
         <table
           className={`fp-table fp-bills-table fb-bills-table${annual ? " fb-annual-table" : ""}`}
@@ -856,14 +893,14 @@ export function BillsTable({
                     Still to fund
                     <small>Annual cost less savings</small>
                   </th>
-                  <th>
+                  <th className="fb-extra-detail">
                     Target saved by now
                     <small>As of {formatDate(asOf, { year: "numeric" })}</small>
                   </th>
                 </>
               )}
               <th>Due date</th>
-              <th>Auto payment</th>
+              <th className={annual ? "fb-extra-detail" : undefined}>Auto payment</th>
               <th>
                 <span className="fp-sr-only">Actions</span>
               </th>
@@ -1030,7 +1067,7 @@ export function BillsTable({
                       </td>
                       <td
                         data-label="Target saved by now"
-                        className="fb-target"
+                        className="fb-target fb-extra-detail"
                         title={targetBasis}
                       >
                         {target.needsDate ? (
@@ -1082,7 +1119,7 @@ export function BillsTable({
                   <td data-label="Due date">
                     <DueLabel bill={bill} salary={salary} accounts={accounts} asOf={asOf} />
                   </td>
-                  <td data-label="Auto payment">
+                  <td data-label="Auto payment" className={annual ? "fb-extra-detail" : undefined}>
                     <span>{bill.paymentMethod || "—"}</span>
                     <small>{bill.isAutopay ? "Automatic" : "Manual"}</small>
                     {bill.accountId && (
@@ -1257,7 +1294,7 @@ export function BillsTable({
                   </td>
                 </>
               )}
-              <td colSpan="3" />
+              <td colSpan={annual && !showDetails ? "2" : "3"} />
             </tr>
           </tfoot>
         </table>
@@ -1272,7 +1309,8 @@ export function BillsTable({
         </div>
       )}
       {annual && (
-        <div className="fb-target-note">
+        <details className="fb-target-note fb-guide">
+          <summary>How annual savings and targets work</summary>
           <p>
             Saved so far is the balance you enter for each bill. These funds are
             earmarked for that bill in budget plans; projections do not change
@@ -1294,7 +1332,7 @@ export function BillsTable({
             {missingTargets > 0 &&
               "Bills without a due date are excluded from the target total."}
           </p>
-        </div>
+        </details>
       )}
     </div>
   );

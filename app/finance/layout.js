@@ -1,4 +1,5 @@
 import FinanceOrientation from "./FinanceOrientation";
+import "./finance-auth.css";
 
 export const metadata = {
   applicationName: "Personal Finance",

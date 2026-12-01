@@ -140,7 +140,7 @@ export default function FinancePlanForm({
   );
   return (
     <form
-      className="fp-form"
+      className="fp-form fp-plan-settings-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || disabled) return;
@@ -471,6 +471,7 @@ export default function FinancePlanForm({
       {draft.accountLinks && <p className="fp-inline-note">{draft.balanceMode === "snapshot"
         ? "Starting balances are saved with the plan. Bank refreshes do not change them."
         : "Linked columns follow live account balances. Recorded transactions are included once."}</p>}
+      <fieldset className="fp-form-section"><legend>Automatic planning</legend>
       {[
         ["includeIncome", "Include scheduled salary payments"],
         [
@@ -501,6 +502,7 @@ export default function FinancePlanForm({
         accounts. Marking a custom entry done records its assigned account transactions.
         No bank payment is initiated.
       </p>
+      </fieldset>
       <button
         type="submit"
         className="fp-button fp-primary"

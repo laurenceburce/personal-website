@@ -1,117 +1,92 @@
-.fb-bills {
-  min-width: 0;
-}
-.fp-bill-heading > .fp-segmented {
-  flex-wrap: wrap;
-  max-width: 100%;
-}
-.fb-bills-table th small {
-  display: block;
-  margin-top: 5px;
-  font-weight: 500;
-  text-transform: none;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-.fp-app .fb-bills-table th,
-.fp-app .fb-bills-table th small {
-  font-size: 11px;
-}
-.fb-bills-table .fb-target,
-.fb-bills-table .fb-balance {
-  min-width: 132px;
-}
-.fb-bills-table .fb-target strong,
-.fb-bills-table .fb-target small,
-.fb-bills-table .fb-balance strong,
-.fb-bills-table .fb-balance small {
-  display: block;
-}
-.fb-bills-table .fb-target small,
-.fb-bills-table .fb-balance small {
-  margin-top: 3px;
-  line-height: 1.5;
-}
-.fb-target .fb-funding-status {
-  font-weight: 600;
-}
-.fb-target .fb-target-met {
-  color: #357258;
-}
-.fb-target .fb-behind-target {
-  color: #a45b3e;
-}
-.fb-bills-table .fb-funding {
-  min-width: 170px;
-}
-.fb-funding-detail {
-  display: block;
-  margin-top: 4px;
-  line-height: 1.5;
-}
-.fb-funding-urgent {
-  color: #a45b3e;
-  font-weight: 600;
-}
-.fb-target-note p {
-  margin: 0;
-}
-.fb-target-note p + p {
-  margin-top: 6px;
-}
-.fb-target-note {
-  margin: 15px 0 0;
-  max-width: 840px;
-  color: #52675b;
-  font-size: 11px;
-  line-height: 1.7;
-}
-.fb-form .fb-error {
-  margin: 0;
-  padding: 11px 13px;
-  border: 1px solid #efd5cb;
-  border-radius: 7px;
-  background: #fff5f1;
-  color: #984c3d;
-  font-size: 12px;
-  line-height: 1.5;
-}
-.fb-split-detail {
-  margin-top: 3px;
-  line-height: 1.5;
-}
-.fp-app .fb-form .fp-field > span,
-.fp-app .fb-form .fp-field small,
-.fp-app .fb-form .fp-month-field legend,
-.fp-app .fb-form .fp-month-field label,
-.fp-app .fb-form .fp-month-field > small {
-  font-size: 11px;
-}
+.fb-bills { min-width: 0; color: #30495b; font-variant-numeric: tabular-nums; }
+.fp-bill-heading > .fp-segmented { flex-wrap: wrap; max-width: 100%; }
+.fb-table-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 20px; }
+.fb-section-kicker { color: #30495b; font-size: .9375rem; font-weight: 700; }
+.fp-app .fb-table-toolbar p { margin-top: 5px; font-size: .875rem; line-height: 1.6; color: #64748b; }
+.fb-table-toolbar > button { flex-shrink: 0; }
+.fb-schedule-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 24px; border: 1px solid #dce9e2; border-radius: 13px; background: #f3f9f6; }
+.fb-schedule-summary > div { padding: 20px 22px; min-width: 0; }
+.fb-schedule-summary > div + div { border-left: 1px solid #dce9e2; }
+.fb-schedule-summary span { display: block; color: #506b5e; font-size: .875rem; font-weight: 600; }
+.fb-schedule-summary strong { display: block; margin-top: 12px; color: #195e44; font-size: 1.6rem; letter-spacing: -.6px; line-height: 1.25; overflow-wrap: anywhere; }
+.fb-schedule-summary small { display: block; margin-top: 6px; color: #61756a; font-size: .8125rem; }
+.fb-schedule-summary .fb-summary-help { grid-column: span 2; display: flex; align-items: center; gap: 14px; color: #167653; }
+.fb-summary-help svg { flex-shrink: 0; }
+.fp-app .fb-summary-help p { color: #506b5e; font-size: .875rem; line-height: 1.7; }
+.fp-app .fb-bills .fp-table-wrap { border: 1px solid #e1e8ef; border-radius: 12px; }
+.fp-app .fb-bills .fb-bills-table { border-collapse: collapse; }
+.fp-app .fb-bills .fb-bills-table th { padding: 16px 14px; color: #52677a; background: #f6f9fc; font-size: .875rem; text-transform: none; letter-spacing: 0; line-height: 1.5; }
+.fp-app .fb-bills .fb-bills-table th small { display: block; margin-top: 4px; color: #718096; font-size: .75rem; font-weight: 450; text-transform: none; letter-spacing: 0; white-space: normal; }
+.fp-app .fb-bills .fb-bills-table td { padding: 19px 14px; color: #405a6d; font-size: .875rem; line-height: 1.55; vertical-align: top; }
+.fp-app .fb-bills .fb-bills-table td strong, .fp-app .fb-bills .fb-bills-table td .fp-native, .fp-app .fb-bills .fb-bills-table td .fp-equivalent { font-size: .875rem; }
+.fp-app .fb-bills .fb-bills-table td small { display: block; font-size: .8125rem; line-height: 1.6; color: #64748b; }
+.fp-app .fb-bills .fb-bills-table .fp-bill-name { gap: 11px; }
+.fp-app .fb-bills .fb-bills-table .fp-bill-name > span:last-child { min-width: 120px; }
+.fp-app .fb-bills .fb-bills-table .fp-bill-name strong { color: #2d4557; font-size: .9375rem; }
+.fp-app .fb-bills .fb-bills-table .fp-bill-monogram { width: 34px; height: 36px; flex-shrink: 0; border-radius: 9px; font-size: 1rem; }
+.fp-app .fb-bills .fb-bills-table .fp-native { white-space: nowrap; }
+.fp-app .fb-bills .fb-bills-table tfoot td { background: #f3f8f5; border-top: 1px solid #dce9e2; font-weight: 700; color: #245d44; }
+.fp-app .fb-bills .fb-bills-table tfoot td small { font-weight: 450; }
+.fp-app .fb-bills .fb-bills-table tbody tr:hover td { background: #f8fbfd; }
+.fp-app .fb-bills .fb-bills-table .fp-row-actions { gap: 5px; }
+.fp-app .fb-bills .fb-bills-table .fp-icon-button { width: 36px; min-width: 36px; height: 36px; padding: 8px; border-radius: 9px; }
+.fb-bills-table .fb-target, .fb-bills-table .fb-balance { min-width: 145px; }
+.fb-bills-table .fb-target strong, .fb-bills-table .fb-target small, .fb-bills-table .fb-balance strong, .fb-bills-table .fb-balance small { display: block; }
+.fb-bills-table .fb-target small, .fb-bills-table .fb-balance small { margin-top: 4px; line-height: 1.6; }
+.fp-app .fb-bills .fb-bills-table .fb-target .fb-target-met, .fp-app .fb-bills .fb-bills-table .fb-target-met { color: #167653; }
+.fb-target .fb-funding-status { font-weight: 600; }
+.fp-app .fb-bills .fb-bills-table .fb-target .fb-behind-target, .fp-app .fb-bills .fb-bills-table .fb-funding-urgent { color: #9b5b27; font-weight: 600; }
+.fb-bills-table .fb-funding { min-width: 185px; }
+.fb-funding-detail { display: block; margin-top: 6px; line-height: 1.6; }
+.fb-funding-urgent { color: #9b5b27; font-weight: 600; }
+.fb-simple-view .fb-extra-detail, .fb-simple-view .fb-annual-table tfoot .fb-target { display: none !important; }
+.fb-target-note { margin: 18px 0 0; max-width: 100%; color: #64748b; font-size: .875rem; line-height: 1.75; }
+.fp-app .fb-target-note p { color: #64748b; font-size: .875rem; line-height: 1.75; margin: 0; }
+.fb-target-note p + p { margin-top: 12px; }
+.fb-guide { border: 1px solid #e1e8ef; border-radius: 11px; background: #f8fafc; padding: 0 18px; }
+.fb-guide > summary { width: fit-content; min-height: 48px; padding: 14px 0; cursor: pointer; color: #405a6d; font-size: .875rem; font-weight: 650; }
+.fb-guide[open] { padding-bottom: 18px; }
+.fb-guide[open] > summary { margin-bottom: 4px; }
+.fb-form .fb-error { margin: 0; padding: 13px 16px; border: 1px solid #efd5cb; border-radius: 10px; background: #fff5f1; color: #984c3d; font-size: .875rem; line-height: 1.6; }
+.fb-form-section-heading { padding-top: 8px; }
+.fb-form-section-heading:not(:first-child) { margin-top: 8px; padding-top: 22px; border-top: 1px solid #e6edf2; }
+.fp-app .fb-form .fb-form-section-heading h3 { color: #30495b; font-size: 1rem; letter-spacing: -.2px; }
+.fp-app .fb-form .fb-form-section-heading p { margin-top: 5px; color: #64748b; font-size: .875rem; line-height: 1.6; }
+.fb-split-detail { margin-top: 4px; line-height: 1.6; }
+.fp-app .fb-form .fp-field > span, .fp-app .fb-form .fp-month-field legend, .fp-app .fb-form .fp-month-field label { font-size: .875rem; }
+.fp-app .fb-form .fp-field small, .fp-app .fb-form .fp-month-field > small { font-size: .8125rem; line-height: 1.65; }
+.fp-app .fb-form > .fp-button[type="submit"] { width: 100%; min-height: 46px; margin-top: 8px; }
+.fp-app .fb-form .fp-conversion-note { padding: 14px 16px; font-size: .875rem; border-radius: 10px; line-height: 1.65; }
+.fp-app .fb-empty { padding: 48px 24px; background: #f8fafc; border: 1px dashed #d3e0e9; border-radius: 14px; }
+.fp-app .fb-empty h3 { font-size: 1.125rem; }
+.fp-app .fb-empty p { max-width: 380px; font-size: .9375rem; line-height: 1.7; }
 @media (min-width: 761px) {
-  .fb-annual-table {
-    min-width: 1190px;
-  }
-  .fb-annual-table th,
-  .fb-annual-table td {
-    padding-left: 10px;
-    padding-right: 10px;
-  }
+  .fb-annual-table { min-width: 1080px; }
+  .fb-show-details .fb-annual-table { min-width: 1420px; }
+}
+@media (max-width: 1050px) {
+  .fb-table-toolbar { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .fb-schedule-summary > div { padding: 18px 16px; }
 }
 @media (max-width: 760px) {
-  .fp-app .fb-bills-table tbody td::before {
-    font-size: 11px;
-    letter-spacing: 0.2px;
-  }
-  .fp-app .fb-bills-table tbody td small,
-  .fp-app .fb-bills-table tbody .fp-equivalent {
-    font-size: 11px;
-  }
-  .fb-bills-table .fb-target,
-  .fb-bills-table .fb-balance,
-  .fb-bills-table .fb-funding {
-    min-width: 0;
-  }
-  .fb-target-note {
-    margin-top: 12px;
-  }
+  .fb-table-toolbar { margin-bottom: 18px; }
+  .fb-table-toolbar > button { width: 100%; justify-content: center; min-height: 44px; }
+  .fb-schedule-summary { grid-template-columns: 1fr; margin-bottom: 20px; }
+  .fb-schedule-summary > div { padding: 18px 20px; }
+  .fb-schedule-summary > div + div { border-left: 0; border-top: 1px solid #dce9e2; }
+  .fb-schedule-summary strong { margin-top: 8px; font-size: 1.5rem; }
+  .fb-schedule-summary .fb-summary-help { grid-column: auto; }
+  .fp-app .fb-bills .fp-table-wrap { border: 0; border-radius: 0; overflow: visible; }
+  .fp-app .fb-bills .fb-bills-table tbody tr { padding: 20px 16px; gap: 18px 14px; margin-bottom: 16px; border-color: #dfe7ee; border-radius: 13px; background: #fff; }
+  .fp-app .fb-bills .fb-bills-table tbody td { padding: 0; font-size: .875rem; gap: 6px; }
+  .fp-app .fb-bills .fb-bills-table tbody td::before { color: #64748b; font-size: .8125rem; text-transform: none; letter-spacing: 0; }
+  .fp-app .fb-bills .fb-bills-table tbody td:first-child { padding-right: 74px; padding-bottom: 10px; margin-bottom: 0; border-bottom: 1px solid #edf1f5; }
+  .fp-app .fb-bills .fb-bills-table tbody td:last-child { top: 17px; right: 10px; }
+  .fp-app .fb-bills .fb-bills-table tbody td strong, .fp-app .fb-bills .fb-bills-table tbody .fp-equivalent, .fp-app .fb-bills .fb-bills-table tbody .fp-native { font-size: .875rem; }
+  .fp-app .fb-bills .fb-bills-table tbody td small { font-size: .8125rem; }
+  .fp-app .fb-bills .fb-bills-table .fb-target, .fp-app .fb-bills .fb-bills-table .fb-balance, .fp-app .fb-bills .fb-bills-table .fb-funding { min-width: 0; }
+  .fp-app .fb-bills .fb-bills-table tfoot tr { padding: 20px 16px; gap: 16px; border-radius: 12px; background: #f3f8f5; }
+  .fp-app .fb-bills .fb-bills-table tfoot td { min-width: 110px; padding: 0; border: 0; background: transparent; }
+  .fp-app .fb-bills .fb-bills-table .fp-reserve-row { background: #f2f8f5; }
+  .fb-target-note { margin-top: 14px; }
 }

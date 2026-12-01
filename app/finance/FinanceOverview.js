@@ -33,6 +33,16 @@ function Action({ children, onClick, primary = false }) {
   );
 }
 
+function MetricIcon({ name }) {
+  const paths = {
+    worth: <><path d="M4 8h16v12H4zM4 8l12-4v4" /><path d="M15 12h5v4h-5z" /></>,
+    income: <><path d="M12 3v12m-5-5 5 5 5-5" /><path d="M4 15v5h16v-5" /></>,
+    spending: <><path d="M5 6h14v15l-3-2-4 2-4-2-3 2V6Z" /><path d="M9 10h6m-6 4h4" /></>,
+    cashflow: <><path d="M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4" /></>,
+  };
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+}
+
 function Metric({
   title,
   value,
@@ -47,7 +57,7 @@ function Metric({
       <div className="fpi-metric-label">
         <span>{title}</span>
         <span className="fpi-metric-icon" aria-hidden="true">
-          {glyph}
+          <MetricIcon name={glyph} />
         </span>
       </div>
       <strong className={negative ? "fpi-negative" : ""}>{value}</strong>
@@ -146,7 +156,7 @@ function CashflowChart({ insights, currency, onAddTransaction }) {
           <span>
             Add income or an expense, or connect a bank to import activity.
           </span>
-          <Action onClick={onAddTransaction}>Add a transaction →</Action>
+          <Action onClick={onAddTransaction}>Add a transaction</Action>
         </div>
       )}
       <details className="fpi-chart-data">
@@ -305,7 +315,7 @@ function AllocationChart({ insights, currency, onNavigate }) {
             </>
           )}
         </span>
-        <Action onClick={() => onNavigate("spending")}>Adjust plan →</Action>
+        <Action onClick={() => onNavigate("spending")}>Adjust plan</Action>
       </div>
     </section>
   );
@@ -329,6 +339,16 @@ export default function FinanceOverview({
   const dateLabel = monthLabel(insights.month, true);
   return (
     <div className="fpi-overview">
+      <div className="fpi-overview-toolbar">
+        <div>
+          <span className="fpi-section-kicker">Your financial picture</span>
+          <p>See where you stand, then decide what comes next.</p>
+        </div>
+        <div className="fpi-overview-actions" aria-label="Overview shortcuts">
+          <Action onClick={() => onNavigate("plans")}>Open live planner</Action>
+          <Action primary onClick={onAddTransaction}>+ Add a transaction</Action>
+        </div>
+      </div>
       {insights.partial && (
         <p className="fpi-notice" role="status">
           Activity totals and graphs are based on the latest 5,000 transactions
@@ -354,12 +374,12 @@ export default function FinanceOverview({
               ? `${insights.knownAccountCount} account${insights.knownAccountCount === 1 ? "" : "s"} · assets less credit & loans${insights.unavailableAccountCount ? ` · ${insights.unavailableAccountCount} balance unavailable` : ""}`
               : "Connect accounts to see your balances"
           }
-          glyph="◎"
+          glyph="worth"
           negative={insights.netWorth !== null && insights.netWorth < 0}
         >
           {!insights.accountCount && (
             <Action onClick={() => onNavigate("accounts")}>
-              Connect a bank →
+              Connect a bank
             </Action>
           )}
         </Metric>
@@ -367,19 +387,19 @@ export default function FinanceOverview({
           title="Income received"
           value={money(insights.income, currency)}
           detail={`${dateLabel} · posted transactions`}
-          glyph="↙"
+          glyph="income"
         />
         <Metric
           title="Recorded spending"
           value={money(insights.expenses, currency)}
           detail={`${dateLabel} · posted transactions`}
-          glyph="↗"
+          glyph="spending"
         />
         <Metric
           title="Net cash flow"
           value={signed(insights.net, currency)}
           detail={`${insights.transactionCount} posted transaction${insights.transactionCount === 1 ? "" : "s"} · income − spending`}
-          glyph="↔"
+          glyph="cashflow"
           accent
           negative={insights.net < 0}
         />
@@ -417,7 +437,7 @@ export default function FinanceOverview({
               <h2>Bills this month</h2>
               <p>{dateLabel} · scheduled amounts</p>
             </div>
-            <Action onClick={() => onNavigate("bills")}>All bills →</Action>
+            <Action onClick={() => onNavigate("bills")}>All bills</Action>
           </header>
           {insights.scheduledBills.length ? (
             <ul className="fpi-bill-list">
@@ -447,7 +467,7 @@ export default function FinanceOverview({
               <strong>No dated bills for this month.</strong>
               <p>Add a bill and its due date to see it here.</p>
               <Action onClick={() => onNavigate("bills")}>
-                Manage bills →
+                Manage bills
               </Action>
             </div>
           )}
@@ -472,7 +492,7 @@ export default function FinanceOverview({
               <p>Bank imports and your one-time entries</p>
             </div>
             <Action onClick={() => onNavigate("transactions")}>
-              View all →
+              View all
             </Action>
           </header>
           {insights.recentTransactions.length ? (
@@ -536,7 +556,7 @@ export default function FinanceOverview({
                 + Add a transaction
               </Action>
               <Action onClick={() => onNavigate("accounts")}>
-                Or connect a bank →
+                Or connect a bank
               </Action>
             </div>
           )}

@@ -1,0 +1,91 @@
+/* The sign-in and bank callback pages share the finance workspace identity. */
+.finance-private-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 40px 20px;
+  background: radial-gradient(ellipse at 18% 0, #235e45 0, transparent 65%), #102e27;
+  color: #263b41;
+  color-scheme: light;
+  font: 1rem/1.7 var(--font-manrope), "Segoe UI", sans-serif;
+}
+.finance-private-page .finance-auth-card {
+  width: min(480px, 100%);
+  display: grid;
+  gap: 20px;
+  padding: 40px;
+  border: 1px solid #e1eae4;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 24px 90px #00000026;
+}
+.finance-private-page .finance-auth-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  background: #e8f5ed;
+  color: #167653;
+}
+.finance-private-page .finance-kicker {
+  margin: 0;
+  color: #39775b;
+  font-size: .75rem;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+}
+.finance-private-page .finance-auth-card h1 {
+  max-width: 100%;
+  margin: 0;
+  color: #223b33;
+  font-family: inherit;
+  font-style: normal;
+  font-size: clamp(1.8rem, 4vw, 2.375rem);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -1.2px;
+}
+.finance-private-page .finance-auth-card p { margin: 0; color: #5b6e72; font-size: .9375rem; line-height: 1.75; }
+.finance-private-page .finance-auth-divider { margin-top: 8px; padding-top: 22px; border-top: 1px solid #e3ebe8; color: #486459; font-size: .875rem; font-weight: 650; }
+.finance-private-page .finance-provider-list { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.finance-private-page .finance-provider-list .auth-provider-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  height: auto;
+  padding: 13px 18px;
+  border: 1px solid #d5e1dc;
+  border-radius: 11px;
+  background: #fff;
+  color: #334b40;
+  font: 700 .9375rem/1.5 var(--font-manrope), "Segoe UI", sans-serif;
+  cursor: pointer;
+  box-shadow: 0 1px 3px #1b3d2710;
+  transition: background .15s, border-color .15s;
+}
+.finance-private-page .finance-provider-list .auth-provider-btn:hover { border-color: #8db9a1; background: #f1f8f3; }
+.finance-private-page .finance-provider-list .auth-provider-btn svg { flex-shrink: 0; }
+.finance-private-page .finance-provider-list .auth-provider-btn:disabled { opacity: .65; cursor: wait; }
+.finance-private-page .finance-auth-privacy { color: #66776d; font-size: .8125rem; }
+.finance-private-page .finance-auth-back { justify-self: center; color: #386d55; font-size: .875rem; text-decoration: underline; text-underline-offset: 4px; }
+.finance-private-page .finance-auth-note { padding: 16px; border: 1px solid #d7e6dc; border-radius: 12px; background: #f1f8f3; }
+.finance-private-page .finance-auth-note span { color: #597566; font-size: .8125rem; }
+.finance-private-page .finance-auth-note strong { color: #2a5340; font-size: .9375rem; }
+.finance-private-page .finance-auth-note p { font-size: .875rem; }
+.finance-private-page .finance-auth-note button,
+.finance-private-page .finance-link-button { min-height: 44px; padding: 10px 16px; border: 1px solid #167653; border-radius: 9px; background: #167653; color: #fff; font-size: .875rem; }
+.finance-private-page a:focus-visible,
+.finance-private-page button:focus-visible { outline: 3px solid #67b591; outline-offset: 4px; }
+.finance-private-page .finance-auth-status { padding: 12px 15px; border: 1px solid #eddcae; border-radius: 9px; background: #fff9e9; color: #805d23; font-size: .875rem; }
+@media (max-width: 520px) {
+  .finance-private-page { padding: 24px 16px; }
+  .finance-private-page .finance-auth-card { padding: 30px 24px; gap: 18px; border-radius: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finance-private-page .auth-provider-btn { transition: none; }
+}

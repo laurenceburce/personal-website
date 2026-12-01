@@ -88,7 +88,7 @@ export default function FinancePlanEntryForm({
     ? salaryOccurrences(salary, draft.date, stopDate) : [];
   return (
     <form
-      className="fp-form"
+      className="fp-form fp-entry-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || disabled || missingPaydaySchedule || dateError) return;
@@ -113,6 +113,7 @@ export default function FinancePlanEntryForm({
         });
       }}
     >
+      <fieldset className="fp-form-section"><legend>Transaction details</legend>
       <div className="fp-form-grid">
         <Field label={recurring ? "Starts on" : "Date"}>
           <input
@@ -168,6 +169,8 @@ export default function FinancePlanEntryForm({
           <option value="recorded" disabled={draft.date > today}>Recorded · already happened</option>
         </select>
       </Field>}
+      </fieldset>
+      <fieldset className="fp-form-section"><legend>Schedule</legend>
       <div className="fp-form-grid">
         <Field label="Repeat">
           <select value={draft.recurrence} onChange={(event) => set("recurrence", event.target.value)}>
@@ -213,6 +216,8 @@ export default function FinancePlanEntryForm({
         </p>
       )}
       {dateError && <p className="fp-alert fp-alert-warning" role="status">{dateError}</p>}
+      </fieldset>
+      <fieldset className="fp-form-section"><legend>Amount &amp; accounts</legend>
       {cardPayment && !actualAmount && <Field label="Payment amount">
         <select value={draft.amountMode || "fixed"} onChange={(event) => set("amountMode", event.target.value)}>
           <option value="cardBalance">Live remaining card balance</option>
@@ -310,6 +315,7 @@ export default function FinancePlanEntryForm({
           {" "}at the current reference rate. Fees aren’t included.
         </p>
       )}
+      </fieldset>
       {entry && recurring && (
         <p className="fp-inline-note">
           Saving updates the recurring default. Individually edited occurrences keep their changes.

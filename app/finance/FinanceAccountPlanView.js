@@ -29,20 +29,20 @@ export function AccountAllocationSummary({
             className="fp-button fp-text"
             onClick={() => onNavigate("accounts")}
           >
-            Manage accounts →
+            Manage accounts
           </button>
         )}
       </header>
       <div className="fap-cards">
         {assigned.map((account) => (
           <article key={account.accountId} className="fap-card">
-            <h3>
+            <div className="fap-card-heading"><h3>
               {financeAccountLabel(
                 accounts.find(
                   (item) => Number(item.id) === Number(account.accountId),
                 ) || account,
               )}
-            </h3>
+            </h3><span>{account.currency}</span></div>
             <dl>
               <div>
                 <dt>Bank balance</dt>
@@ -125,16 +125,16 @@ export default function FinanceAccountPlanView({ projection }) {
       <div className="fap-cards">
         {projection.accounts?.map((account) => (
           <article key={account.accountId} className="fap-card">
-            <h4>
+            <div className="fap-card-heading"><h4>
               {account.name}
               {account.mask ? ` · ••${account.mask}` : ""}
-            </h4>
+            </h4><span>{account.currency}</span></div>
             <dl>
               <div>
                 <dt>Starting balance</dt>
                 <dd>{balance(account.openingBalance, account.currency)}</dd>
               </div>
-              <div>
+              <div className="fap-projected-balance">
                 <dt>
                   {["credit", "loan"].includes(account.type)
                     ? "Projected balance owed"

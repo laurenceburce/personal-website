@@ -117,6 +117,14 @@ database, the interface loads with saving disabled.
 
 The finance workspace separates recorded activity from your plans:
 
+The desktop sidebar groups daily activity, planning, and settings. On phones,
+the navigation menu stays in the top bar as you scroll; select the current screen
+name to switch sections. All screens share readable controls and responsive cards.
+The spending plan summarizes income, commitments, and money left each payday.
+Bank accounts appear before the expandable connection setup. Annual bills open
+with the essential funding columns; **Show payment & target details** reveals the
+additional schedule and savings-target columns.
+
 - **Overview:** net worth, recorded income, spending, and net cash flow; a
   six-month income/spending graph; a planned allocation chart; dated bills
   and recent activity. Select a month and display amounts in USD or PHP.

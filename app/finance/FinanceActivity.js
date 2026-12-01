@@ -967,7 +967,7 @@ export function TransactionsPanel({
         </header>
         <div className="fa-transaction-filters">
           <label className="fa-search">
-            <span className="fa-sr-only">Search transactions</span>
+            <span className="fa-filter-label">Search transactions</span>
             <ActivityIcon name="search" size={16} />
             <input
               type="search"
@@ -977,7 +977,7 @@ export function TransactionsPanel({
             />
           </label>
           <label className="fa-filter">
-            <span className="fa-sr-only">Account filter</span>
+            <span className="fa-filter-label">Account filter</span>
             <select
               value={accountFilter}
               onChange={(event) => setAccountFilter(event.target.value)}
@@ -993,7 +993,7 @@ export function TransactionsPanel({
             </select>
           </label>
           <label className="fa-filter">
-            <span className="fa-sr-only">Transaction type</span>
+            <span className="fa-filter-label">Transaction type</span>
             <select
               value={kind}
               onChange={(event) => setKind(event.target.value)}
@@ -1004,7 +1004,7 @@ export function TransactionsPanel({
             </select>
           </label>
           <label className="fa-filter">
-            <span className="fa-sr-only">Category</span>
+            <span className="fa-filter-label">Category</span>
             <select
               value={category}
               onChange={(event) => setCategory(event.target.value)}
@@ -1018,7 +1018,7 @@ export function TransactionsPanel({
             </select>
           </label>
           <label className="fa-filter">
-            <span className="fa-sr-only">Transaction status or source</span>
+            <span className="fa-filter-label">Transaction status or source</span>
             <select
               value={status}
               onChange={(event) => setStatus(event.target.value)}
@@ -1033,7 +1033,7 @@ export function TransactionsPanel({
           </label>
         </div>
         <div className="fa-history-note">
-          <span>Original currencies shown · totals in {currency}</span>
+          <span aria-live="polite">{hasFilters ? `${rows.length.toLocaleString()} matching transactions · ` : ""}Original currencies shown · totals in {currency}</span>
           {hasFilters && (
             <button type="button" onClick={clearFilters}>
               Clear filters
@@ -1710,14 +1710,14 @@ export function BankAccountsPanel({
     <section className="fa-bank-section">
       <div className="fa-bank-intro">
         <div>
-          <h2>Your accounts, connected.</h2>
+          <h2>A home for every account</h2>
           <p>
-            Bring balances and transactions into the same view as your spending
-            plan.
+            See your balances, manage cards, and choose where your money goes.
           </p>
         </div>
         <div className="fa-button-row">
           <ActionButton
+            primary
             icon="plus"
             disabled={working || unavailable}
             onClick={() => {
@@ -1929,82 +1929,6 @@ export function BankAccountsPanel({
           </div>
         </div>
       )}
-      <div className="fa-bank-providers">
-        <article className="fa-provider-card">
-          <div className="fa-provider-heading">
-            <span className="fa-provider-icon">
-              <ActivityIcon name="bank" size={23} />
-            </span>
-            <div>
-              <h3>US bank accounts</h3>
-              <span>Connected through Plaid</span>
-            </div>
-            {sandbox && (
-              <span className="fa-sandbox-badge">
-                {plaid.environment === "sandbox"
-                  ? "Sandbox"
-                  : "Test environment"}
-              </span>
-            )}
-          </div>
-          <p>
-            Connect supported checking, savings, and credit accounts to import
-            balances and transaction history.
-          </p>
-          {sandbox && plaid.configured && (
-            <p className="fa-provider-warning">
-              Test mode connects sample bank accounts. Live accounts require
-              production access.
-            </p>
-          )}
-          <ActionButton
-            primary
-            icon="plus"
-            disabled={working || unavailable || !plaid.configured}
-            onClick={() => startPlaid()}
-          >
-            {pending === "link" || pending === "exchange"
-              ? "Connecting…"
-              : "Connect US bank"}
-          </ActionButton>
-          {!plaid.configured && (
-            <small className="fa-provider-setup">
-              Plaid isn’t enabled for this app yet. Complete the provider setup
-              to connect a bank.
-            </small>
-          )}
-        </article>
-        <article className="fa-provider-card fa-brankas-card">
-          <div className="fa-provider-heading">
-            <span className="fa-provider-icon fa-peso-icon">₱</span>
-            <div>
-              <h3>Philippine bank accounts</h3>
-              <span>Authorization through Brankas</span>
-            </div>
-            <span className="fa-authorization-badge">Authorization only</span>
-          </div>
-          <p>
-            Save a bank authorization through the existing Brankas connection
-            flow.
-          </p>
-          <p className="fa-provider-warning">
-            Balance and transaction imports aren’t available for this connection
-            yet.
-          </p>
-          <ActionButton
-            icon="arrow"
-            disabled={working || unavailable || !brankas.configured}
-            onClick={linkBrankas}
-          >
-            {pending === "brankas" ? "Opening…" : "Link Philippine bank"}
-          </ActionButton>
-          {!brankas.configured && (
-            <small className="fa-provider-setup">
-              Brankas isn’t enabled for this app yet.
-            </small>
-          )}
-        </article>
-      </div>
       {linkStatus && (
         <p className="fa-link-status" role="status">
           <span className="fa-busy-dot" />
@@ -2030,9 +1954,12 @@ export function BankAccountsPanel({
             </span>
             <h3>No accounts connected yet</h3>
             <p>
-              Connect a supported US bank above. You can also record one-time
-              transactions without a bank connection.
+              Add a manual account to track cash, savings, or a card. You can also connect a supported bank below.
             </p>
+            <ActionButton primary icon="plus" disabled={working || unavailable}
+              onClick={() => { setManualAccountOpen(true); setManualAccountError(""); }}>
+              Add your first account
+            </ActionButton>
           </div>
         ) : (
           <div className="fa-account-groups">
@@ -2366,6 +2293,94 @@ export function BankAccountsPanel({
           </div>
         )}
       </div>
+      <details className="fa-bank-setup" open={!activity.accounts?.length}>
+        <summary>
+          <span className="fa-bank-setup-icon">
+            <ActivityIcon name="bank" size={22} />
+          </span>
+          <span>
+            <strong>Connect a bank</strong>
+            <small>Import US bank activity or link a Philippine bank.</small>
+          </span>
+          <span className="fa-setup-chevron" aria-hidden="true" />
+        </summary>
+        <div className="fa-bank-providers">
+          <article className="fa-provider-card">
+            <div className="fa-provider-heading">
+              <span className="fa-provider-icon">
+                <ActivityIcon name="bank" size={23} />
+              </span>
+              <div>
+                <h3>US bank accounts</h3>
+                <span>Connected through Plaid</span>
+              </div>
+              {sandbox && (
+                <span className="fa-sandbox-badge">
+                  {plaid.environment === "sandbox"
+                    ? "Sandbox"
+                    : "Test environment"}
+                </span>
+              )}
+            </div>
+            <p>
+              Connect supported checking, savings, and credit accounts to import
+              balances and transaction history.
+            </p>
+            {sandbox && plaid.configured && (
+              <p className="fa-provider-warning">
+                Test mode connects sample bank accounts. Live accounts require
+                production access.
+              </p>
+            )}
+            <ActionButton
+              primary
+              icon="plus"
+              disabled={working || unavailable || !plaid.configured}
+              onClick={() => startPlaid()}
+            >
+              {pending === "link" || pending === "exchange"
+                ? "Connecting…"
+                : "Connect US bank"}
+            </ActionButton>
+            {!plaid.configured && (
+              <small className="fa-provider-setup">
+                Plaid isn’t enabled for this app yet. Complete the provider setup
+                to connect a bank.
+              </small>
+            )}
+          </article>
+          <article className="fa-provider-card fa-brankas-card">
+            <div className="fa-provider-heading">
+              <span className="fa-provider-icon fa-peso-icon">₱</span>
+              <div>
+                <h3>Philippine bank accounts</h3>
+                <span>Authorization through Brankas</span>
+              </div>
+              <span className="fa-authorization-badge">Authorization only</span>
+            </div>
+            <p>
+              Save a bank authorization through the existing Brankas connection
+              flow.
+            </p>
+            <p className="fa-provider-warning">
+              Balance and transaction imports aren’t available for this connection
+              yet.
+            </p>
+            <ActionButton
+              icon="bank"
+              disabled={working || unavailable || !brankas.configured}
+              onClick={linkBrankas}
+            >
+              {pending === "brankas" ? "Opening…" : "Link Philippine bank"}
+            </ActionButton>
+            {!brankas.configured && (
+              <small className="fa-provider-setup">
+                Brankas isn’t enabled for this app yet.
+              </small>
+            )}
+          </article>
+        </div>
+      </details>
       {activity.connections?.length > 0 && (
         <div className="fa-card">
           <header className="fa-section-header">

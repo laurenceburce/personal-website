@@ -34,10 +34,11 @@ export default function FinancePlannerRange({ range, today, minDate, onChange, l
           onClick={() => apply(value)}>{label}</button>)}
       </div>
     </div>
-    <form className="fp-live-date-form" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
+    <form className="fp-live-date-form" aria-label="Choose custom timeline dates" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
+      <span className="fp-live-custom-label">Custom range</span>
       <label><span>From</span><input type="date" required min={minDate || "1900-01-01"} max="2200-12-31" value={draft.startDate}
         onChange={(event) => { setDraft((current) => ({ ...current, startDate: event.target.value })); setError(""); }} /></label>
-      <span className="fp-live-date-arrow" aria-hidden="true">→</span>
+      <span className="fp-live-date-arrow" aria-hidden="true">–</span>
       <label><span>Through</span><input type="date" required min={draft.startDate || "1900-01-01"} max="2200-12-31" value={draft.endDate}
         onChange={(event) => { setDraft((current) => ({ ...current, endDate: event.target.value })); setError(""); }} /></label>
       <button type="submit" className="fp-button fp-secondary">Apply dates</button>

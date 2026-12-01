@@ -1217,3 +1217,51 @@ test("bill drafts keep raw decimal edits through refreshed props and only save e
   form.props.onSubmit({ preventDefault() {} });
   assert.equal(saved.amount, 12.3);
 });
+
+test("annual bill detail visibility can be toggled without changing saved funding or payment actions", () => {
+  const state = [];
+  let cursor = 0;
+  const components = loadComponents({
+    ...require("react"),
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (next) => {
+        state[index] = typeof next === "function" ? next(state[index]) : next;
+      }];
+    },
+  });
+  const bill = { ...baseBill, savedAmount: 400 };
+  const props = {
+    bills: [bill], cadence: "annual", rate: 63, salary: annualSalary,
+    asOf: "2026-07-02", accounts: [],
+    summary: planner.getSummary(document([bill]), 63, "2026-07-02"),
+    onAdd() {}, onEdit() {}, onDelete() {},
+  };
+  const render = () => { cursor = 0; return components.BillsTable(props); };
+  const find = (node, predicate) => {
+    if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
+    if (!node?.props) return undefined;
+    return predicate(node) ? node : find(node.props.children, predicate);
+  };
+  const button = (tree) => find(tree, (node) => typeof node.props["aria-pressed"] === "boolean");
+  let tree = render();
+  assert.equal(button(tree).props["aria-pressed"], false);
+  assert.match(tree.props.className, /fb-simple-view/);
+  const before = renderToStaticMarkup(tree);
+  button(tree).props.onClick();
+  tree = render();
+  assert.equal(button(tree).props["aria-pressed"], true);
+  assert.match(tree.props.className, /fb-show-details/);
+  const after = renderToStaticMarkup(tree);
+  for (const html of [before, after]) {
+    assert.match(html, /\$400\.00/);
+    assert.match(html, /aria-label="Edit Insurance"/);
+    assert.match(html, /aria-label="Delete Insurance"/);
+    assert.match(html, /Target saved by now/);
+    assert.match(html, /Annual savings and targets work|How annual savings and targets work/);
+  }
+  assert.deepEqual(bill, { ...baseBill, savedAmount: 400 });
+  button(tree).props.onClick();
+  assert.equal(button(render()).props["aria-pressed"], false);
+});

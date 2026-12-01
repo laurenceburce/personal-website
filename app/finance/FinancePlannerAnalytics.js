@@ -34,9 +34,10 @@ export default function FinancePlannerAnalytics({ analytics, loading = false, on
   const hasDebt = accounts.some((account) => account.isDebt);
   const value = (amount, currency) => loading ? "—" : balance(amount, currency);
   return <section className="fpla-analytics" aria-label="Current and projected balances" aria-busy={loading}>
+    <div className="fpla-section-heading"><div><h2>Your money, looking ahead</h2><p>Compare today’s account funds with what’s coming next.</p></div><span>USD &amp; PHP kept separate</span></div>
     <div className="fpla-balance-cards">
       {["USD", "PHP"].map((currency) => <article className="fpla-balance-card" key={currency}>
-        <header><span className="fpla-currency">{currency}</span><span>Account balances</span></header>
+        <header><span className="fpla-currency">{currency}</span><span>{currency === "USD" ? "US dollar" : "Philippine peso"} accounts</span></header>
         <dl className={`fpla-comparison${[assets[currency].current, assets[currency].projected].some((amount) => balance(amount, currency).length > 13) ? " fpla-comparison-long" : ""}`}>
           <div><dt>Current balance</dt><dd>{balance(assets[currency].current, currency)}<small>Live across your accounts</small></dd></div>
           <div><dt>Projected balance</dt><dd className={assets[currency].projected < 0 ? "fpla-negative" : ""}>{hasProjection ? value(assets[currency].projected, currency) : "—"}<small>{hasProjection ? `By ${formatDate(range.endDate, { year: "numeric" })}` : "Choose a future date to project"}</small></dd></div>
@@ -57,7 +58,7 @@ export default function FinancePlannerAnalytics({ analytics, loading = false, on
         <div><dt>Income · {currency}</dt><dd>{value(cashflow[currency].income, currency)}</dd></div>
         <div><dt>Payments · {currency}</dt><dd>{value(cashflow[currency].payments, currency)}</dd></div>
       </dl>)}
-      {onReviewAccounts && <button type="button" className="fp-button fp-text" onClick={onReviewAccounts}>Review accounts →</button>}
+      {onReviewAccounts && <button type="button" className="fp-button fp-text" onClick={onReviewAccounts}>Review accounts</button>}
     </div>
     {analytics.unassignedCount > 0 && <p className="fpla-note" role="status">{analytics.unassignedCount} upcoming {analytics.unassignedCount === 1 ? "row needs an account" : "rows need accounts"} before {analytics.unassignedCount === 1 ? "it can" : "they can"} update projected balances.</p>}
     {analytics.awaitingBankSyncCount > 0 && <p className="fpla-note">Connected balances stay bank-reported. Some recorded entries are awaiting a bank match.</p>}

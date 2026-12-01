@@ -12,11 +12,13 @@ export default function FinanceLoginClient({ callbackUrl, currentEmail, currentP
   return (
     <main className="finance-private-page">
       <section className="finance-auth-card">
+        <div className="finance-auth-mark" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16v13H4zM4 7V4h13v3M15 11h5v5h-5z"/><path d="M16.5 13.5h.01"/></svg></div>
         <p className="finance-kicker">Private Finance</p>
-        <h1>Sign in</h1>
+        <h1>Your finances.<br />A clearer picture.</h1>
         <p>
-          Use the owner Google, GitHub or LinkedIn account with a verified email to open the tracker.
+          Plan your paydays, stay on top of bills, and see where your money is going.
         </p>
+        <div className="finance-auth-divider"><span>Sign in to your private workspace</span></div>
 
         {isSignedIn && currentEmail ? (
           <div className="finance-auth-note">
@@ -37,10 +39,13 @@ export default function FinanceLoginClient({ callbackUrl, currentEmail, currentP
         <AuthProviderButtons
           callbackUrl={callbackUrl || "/finance"}
           allowedProviders={FINANCE_PROVIDERS}
+          showLabels
           onStatusChange={setStatus}
           className="finance-provider-list"
         />
-        {status ? <p className="finance-auth-status">{status}</p> : null}
+        {status ? <p className="finance-auth-status" role="status">{status}</p> : null}
+        <p className="finance-auth-privacy">Access is limited to the verified owner account on Google, GitHub or LinkedIn.</p>
+        <a className="finance-auth-back" href="/">Back to portfolio</a>
       </section>
     </main>
   );

@@ -2469,3 +2469,33 @@ test("the same projection end stays unchanged when the history start moves, incl
     assert.equal(narrowed.upcomingCount, 1);
   } finally { if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow; }
 });
+
+test("mobile navigation opens an existing workspace tab, closes the menu, and restores keyboard focus", () => {
+  const renderWorkspace = workspaceHarness(fixture("home", 0));
+  const menu = findElement(renderWorkspace(), (node) => node.type === "details" && node.props.className === "fp-mobile-menu");
+  const bills = findElement(menu, (node) => node.type === "button" && node.props.children.some((child) => child?.props?.children === "Bills"));
+  const originalWindow = globalThis.window;
+  let closed = false;
+  let focused = false;
+  let navigated;
+  const menuElement = {
+    removeAttribute(name) { assert.equal(name, "open"); closed = true; },
+    querySelector(selector) { assert.equal(selector, "summary"); return { focus() { focused = true; } }; },
+  };
+  globalThis.window = {
+    location: { href: "http://localhost/finance" },
+    history: { pushState(_state, _title, url) { navigated = String(url); } },
+  };
+  try {
+    bills.props.onClick({ currentTarget: { closest: () => menuElement } });
+    assert.equal(renderWorkspace().props["data-view"], "bills");
+    assert.equal(new URL(navigated).searchParams.get("tab"), "bills");
+    assert.equal(closed, true);
+    assert.equal(focused, true);
+    closed = false;
+    focused = false;
+    menu.props.onKeyDown({ key: "Escape", currentTarget: menuElement });
+    assert.equal(closed, true);
+    assert.equal(focused, true);
+  } finally { if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow; }
+});

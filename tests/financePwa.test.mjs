@@ -78,7 +78,7 @@ test("Apple's standalone flag is detected and unavailable orientation APIs are t
 test("finance layout supplies the same install metadata to sign-in and the planner", () => {
   const module = { exports: {} };
   new Function("require", "module", "exports", compile("../app/finance/layout.js"))(
-    (specifier) => specifier === "./FinanceOrientation" ? { default: () => null } : require(specifier),
+    (specifier) => specifier.endsWith(".css") ? {} : specifier === "./FinanceOrientation" ? { default: () => null } : require(specifier),
     module, module.exports,
   );
   assert.equal(module.exports.metadata.manifest, "/finance/manifest.webmanifest");
