@@ -4150,6 +4150,65 @@ test("entered manual card statements use the full native balance and saved autop
   }
 });
 
+test("a new manual card statement replaces the stale full-debt estimate and preserves unbilled purchases for the next cycle", () => {
+  const today = "2026-12-04";
+  const checking = { id: 1, name: "Funding account", type: "checking", currency: "PHP", nativeCurrentBalance: 300 };
+  const staleCard = { id: 2, name: "Manual credit card", type: "credit", currency: "PHP", isLinked: false,
+    nativeCurrentBalance: 240.13, creditCardDueStatus: "manual", creditCardAutopayEnabled: true,
+    creditCardAutopayDaysBeforeDue: 7, creditCardDue: { statementBalance: 1.69, minimumPayment: 1.69,
+      lastStatementDate: "2026-11-03", dueDate: "2026-12-01" } };
+  const priorPayment = [
+    { id: 1, accountId: 1, kind: "expense", category: "Transfer Out", merchant: "Manual card payment" },
+    { id: 2, accountId: 2, kind: "income", category: "Transfer In", merchant: "Card payment" },
+  ].map((row) => ({ ...row, date: "2026-11-22", amount: 1.69, currency: "PHP" }));
+  const purchase = { id: 3, date: today, accountId: 2, kind: "expense", currency: "PHP", amount: 15.91, merchant: "New purchase" };
+  const stale = getCreditCardObligations([checking, staleCard], { today, transactions: priorPayment });
+  assert.deepEqual(stale.map((row) => [row.date, row.amount, row.paidAmount, Boolean(row.estimated)]), [
+    ["2026-11-24", 0, 1.69, false], ["2026-12-25", 240.13, 0, true],
+  ], "the stale cycle reproduces the old full-current-debt estimate");
+
+  const card = { ...staleCard, creditCardDue: { statementBalance: 224.22, minimumPayment: null,
+    lastStatementDate: "2026-12-03", dueDate: "2026-12-28" } };
+  const accounts = [checking, card];
+  const document = { salary: {}, bills: [], allocations: [] };
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: today, endDate: "2027-01-31",
+    accountLinks: { availablePhpAccountId: 1 }, startingAccounts: [{ accountId: 1, percentage: 100 }],
+    openingUsd: 0, openingPhp: 0, includeIncome: false,
+    includeTransactions: true, includeAllocations: false, includeAnnualReserve: false, entries: [] };
+  const options = { today, accounts, transactions: [purchase], creditCardPaymentTransactions: priorPayment };
+  const before = structuredClone({ plan, document, options });
+  const rows = buildPlanRows(plan, document, 58, options);
+  const dues = rows.filter((row) => row.source === "creditCardDue");
+  assert.deepEqual(dues.map((row) => [row.date, row.dueDate, row.amount, Boolean(row.estimated)]), [
+    ["2026-12-21", "2026-12-28", 224.22, false], ["2027-01-21", "2027-01-28", 15.91, true],
+  ]);
+  assert.equal(dues[0].statementBalance, 224.22);
+  assert.equal(dues[0].paidAmount, 0, "the November payment cannot pay a statement issued in December");
+  assert.deepEqual(dues[0].paymentTransactionIds, []);
+  assert.equal(dues[0].completed, false);
+  assert.equal(rows.find((row) => row.transactionId === purchase.id).php, 0, "a posted card purchase does not debit cash again");
+  assert.equal(rows.at(-1).balancePhp, 59.87);
+  const projection = buildAccountPlan(plan, document, 58, options);
+  assert.equal(projection.accounts.find((account) => account.accountId === 2).endingBalance, 0);
+  assert.equal(projection.accounts.find((account) => account.accountId === 1).endingBalance, 59.87);
+  assert.deepEqual({ plan, document, options }, before);
+
+  const withScheduledPurchase = buildPlanRows({ ...plan, entries: [{ id: "later-purchase", date: "2026-12-10",
+    description: "Later card purchase", accountId: 2, kind: "expense", currency: "PHP", amount: 5 }] }, document, 58, options);
+  assert.deepEqual(withScheduledPurchase.filter((row) => row.source === "creditCardDue")
+    .map((row) => [row.date, row.amount, Boolean(row.estimated)]), [
+    ["2026-12-21", 224.22, false], ["2027-01-21", 20.91, true],
+  ], "future purchases can change the next estimate but cannot rewrite the issued statement");
+
+  const paidCard = { ...card, nativeCurrentBalance: 230.13, creditCardDue: { ...card.creditCardDue,
+    lastPaymentDate: today, lastPaymentAmount: 10 } };
+  const partialPayment = priorPayment.map((row) => ({ ...row, id: row.id + 10, date: today, amount: 10 }));
+  const remaining = getCreditCardObligations([checking, paidCard], { today, transactions: [...priorPayment, ...partialPayment] });
+  assert.deepEqual(remaining.map((row) => [row.date, row.amount, row.paidAmount, Boolean(row.estimated)]), [
+    ["2026-12-21", 214.22, 10, false], ["2027-01-21", 15.91, 0, true],
+  ], "a new-cycle payment reduces its statement once and leaves post-statement purchases in the following cycle");
+});
+
 test("manual cards only estimate unbilled funds when entered statement details identify a cycle", () => {
   const { accounts } = cardStatementFixture();
   const card = { ...accounts[1], isLinked: false, creditCardDueStatus: "manual", nativeCurrentBalance: 350,

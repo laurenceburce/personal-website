@@ -25,6 +25,7 @@ const accountTypeOrder = (account) => ({ checking: 0, savings: 1, credit: 2 }[ac
 const ACCOUNT_COLUMN_TYPES = [["checking", "Checking"], ["savings", "Savings"], ["credit", "Credit cards"]];
 const ACCOUNT_COLUMN_STORAGE_KEY = "finance:planner:account-columns:v1";
 const defaultAccountColumns = () => ({ checking: true, savings: true, credit: true });
+const defaultAccountCurrencies = () => ({ USD: true, PHP: true });
 
 function creditCardBalances(row, accounts) {
   const snapshots = new Map((row.accountBalanceSnapshot || []).map((item) => [Number(item.accountId), item]));
@@ -237,6 +238,8 @@ export default function FinancePlannerTable({
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [accountsExpanded, setAccountsExpanded] = useState(false);
   const [visibleAccountTypes, setVisibleAccountTypes] = useState(defaultAccountColumns);
+  const [visibleAccountCurrencies, setVisibleAccountCurrencies] = useState(defaultAccountCurrencies);
+  const [columnSearch, setColumnSearch] = useState("");
   const [hiddenAccountIds, setHiddenAccountIds] = useState([]);
   const [jumpRequest, setJumpRequest] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -256,7 +259,12 @@ export default function FinancePlannerTable({
       accountTypeOrder(a) - accountTypeOrder(b));
   const creditAccounts = allAccountColumns.filter((account) => (account.type || account.account_type) === "credit");
   const accountColumns = allAccountColumns.filter((account) => visibleAccountTypes[account.type || account.account_type] !== false &&
-    !hiddenAccountIds.includes(String(account.id)));
+    visibleAccountCurrencies[account.currency] !== false && !hiddenAccountIds.includes(String(account.id)));
+  const matchingAccountColumns = allAccountColumns.filter((account) => {
+    const type = account.type || account.account_type || "";
+    const text = `${accountName(account)} ${getPlannerAccountLabel(account, allAccountColumns)} ${account.currency} ${type} ${ACCOUNT_COLUMN_TYPES.find(([value]) => value === type)?.[1] || ""}`.toLowerCase();
+    return columnSearch.trim().toLowerCase().split(/\s+/).every((term) => text.includes(term));
+  });
   const involvedIds = new Set(rows.flatMap((row) => getPlannerRowAccountIds(row, plan, accounts)));
   const filterAccounts = accounts.filter((account, index) =>
     (allAccountColumns.includes(account) || involvedIds.has(String(account.id))) &&
@@ -305,6 +313,8 @@ export default function FinancePlannerTable({
       if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
       setVisibleAccountTypes(Object.fromEntries(ACCOUNT_COLUMN_TYPES.map(([type]) =>
         [type, typeof saved[type] === "boolean" ? saved[type] : true])));
+      setVisibleAccountCurrencies(Object.fromEntries(["USD", "PHP"].map((currency) =>
+        [currency, typeof saved.currencies?.[currency] === "boolean" ? saved.currencies[currency] : true])));
     } catch { /* Storage is optional; every account type remains visible by default. */ }
   }, []);
   useEffect(() => {
@@ -346,12 +356,22 @@ export default function FinancePlannerTable({
     captureColumnAnchor();
     setAccountsExpanded((value) => !value);
   };
+  const saveColumnPreferences = (types, currencies) => {
+    try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify({ ...types, currencies })); }
+    catch { /* Keep column controls usable when browser storage is unavailable. */ }
+  };
   const changeAccountTypeVisibility = (type, checked) => {
     captureColumnAnchor();
     const next = { ...visibleAccountTypes, [type]: checked };
     setVisibleAccountTypes(next);
-    try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify(next)); }
-    catch { /* Keep the selected columns usable when browser storage is unavailable. */ }
+    saveColumnPreferences(next, visibleAccountCurrencies);
+  };
+  const changeAccountCurrencyVisibility = (currency, checked) => {
+    captureColumnAnchor();
+    const next = { ...visibleAccountCurrencies, [currency]: checked };
+    setVisibleAccountCurrencies(next);
+    setAccountsExpanded(true);
+    saveColumnPreferences(visibleAccountTypes, next);
   };
   const chooseAccountColumn = (id, checked) => {
     captureColumnAnchor();
@@ -359,9 +379,14 @@ export default function FinancePlannerTable({
     setHiddenAccountIds(hidden);
     const account = allAccountColumns.find((item) => String(item.id) === id);
     const type = account && (account.type || account.account_type);
-    if (checked && type && visibleAccountTypes[type] === false) changeAccountTypeVisibility(type, true);
-    setAccountsExpanded(allAccountColumns.some((item) => !hidden.includes(String(item.id)) &&
-      (visibleAccountTypes[item.type || item.account_type] !== false || (checked && (item.type || item.account_type) === type))));
+    const nextTypes = checked && type ? { ...visibleAccountTypes, [type]: true } : visibleAccountTypes;
+    const nextCurrencies = checked && account ? { ...visibleAccountCurrencies, [account.currency]: true } : visibleAccountCurrencies;
+    if (nextTypes !== visibleAccountTypes || nextCurrencies !== visibleAccountCurrencies) {
+      setVisibleAccountTypes(nextTypes);
+      setVisibleAccountCurrencies(nextCurrencies);
+      saveColumnPreferences(nextTypes, nextCurrencies);
+    }
+    setAccountsExpanded(true);
   };
   const jumpToCurrent = () => { clear(); setJumpRequest((request) => request + 1); };
   const tableStyle = expanded ? { width: `${1010 + accountColumns.length * 190}px`, minWidth: "100%" } : {};
@@ -435,21 +460,36 @@ export default function FinancePlannerTable({
         <summary>Account columns <span>{accountColumns.length}/{allAccountColumns.length}</span></summary>
         <div className="fpt-column-options">
           <strong>Balance columns</strong>
-          <p>Choose the accounts to display as balance columns.</p>
-          <fieldset disabled={loading || !allAccountColumns.length}>
+          <p>Choose currencies and accounts to display. Transaction rows and running totals stay the same.</p>
+          <fieldset className="fpt-column-currencies" disabled={loading || !allAccountColumns.length}>
+            <legend>Column currencies</legend>
+            <div>{["USD", "PHP"].map((currency) => <label key={currency}>
+              <input type="checkbox" checked={visibleAccountCurrencies[currency]} disabled={loading}
+                aria-label={`Show ${currency} balance columns`} aria-controls={tableId}
+                onChange={(event) => changeAccountCurrencyVisibility(currency, event.target.checked)} />
+              <span>{currency}</span>
+            </label>)}</div>
+          </fieldset>
+          <label className="fpt-column-search"><span>Find an account</span>
+            <input type="search" aria-label="Find accounts in column picker" placeholder="Name, currency or account type"
+              value={columnSearch} disabled={loading} onChange={(event) => setColumnSearch(event.target.value)} />
+          </label>
+          <fieldset className="fpt-column-account-list" disabled={loading || !allAccountColumns.length}>
             <legend className="fp-sr-only">Visible account balance columns</legend>
-            {allAccountColumns.map((account) => <label key={account.id}>
-              <input type="checkbox" checked={!hiddenAccountIds.includes(String(account.id)) && visibleAccountTypes[account.type || account.account_type] !== false}
+            {matchingAccountColumns.map((account) => <label key={account.id}>
+              <input type="checkbox" checked={!hiddenAccountIds.includes(String(account.id)) &&
+                visibleAccountTypes[account.type || account.account_type] !== false && visibleAccountCurrencies[account.currency] !== false}
                 disabled={loading} aria-label={`Show ${accountName(account)} balance column`}
                 onChange={(event) => chooseAccountColumn(String(account.id), event.target.checked)} />
               <span>{getPlannerAccountLabel(account, allAccountColumns)}<small>{account.currency}</small></span>
             </label>)}
           </fieldset>
           {!allAccountColumns.length && <p>No active accounts available.</p>}
+          {allAccountColumns.length > 0 && !matchingAccountColumns.length && <p role="status">No accounts match your search.</p>}
           <button type="button" disabled={loading || !allAccountColumns.length} onClick={() => {
-            captureColumnAnchor(); setHiddenAccountIds([]); setVisibleAccountTypes(defaultAccountColumns()); setAccountsExpanded(true);
-            try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify(defaultAccountColumns())); }
-            catch { /* Column controls also work without persistent browser storage. */ }
+            captureColumnAnchor(); setHiddenAccountIds([]); setVisibleAccountTypes(defaultAccountColumns());
+            setVisibleAccountCurrencies(defaultAccountCurrencies()); setColumnSearch(""); setAccountsExpanded(true);
+            saveColumnPreferences(defaultAccountColumns(), defaultAccountCurrencies());
           }}>Show all accounts</button>
         </div>
       </details>
@@ -498,7 +538,7 @@ export default function FinancePlannerTable({
           onChange={(event) => changeAccountTypeVisibility(type, event.target.checked)}/><span>{label}</span></label>)}
         <span className="fpt-account-visibility-note">Running totals include all accounts.</span>
       </div>
-      {!accountColumns.length && <p role="status">All account columns are hidden. Select an account type to show it.</p>}
+      {!accountColumns.length && <p role="status">All account columns are hidden. Choose an individual account or use Show all accounts.</p>}
     </fieldset>}
     {children}
     </FinancePlannerToolbar>

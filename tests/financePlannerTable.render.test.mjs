@@ -348,6 +348,102 @@ test("account type visibility leaves cash and loan columns available", () => {
   assert.deepEqual(runningValues(html, "Credit cards"), { USD: "$0.00", PHP: "₱600.00" });
 });
 
+test("balance column currencies combine with transaction filters without changing rows, amounts or running totals", () => {
+  const rows = [row({ id: "usd", projectedBalanceUsd: 175, projectedBalancePhp: 2000 }),
+    row({ id: "php", currency: "PHP", accountId: 34, usd: 0, php: -25, projectedBalanceUsd: 175, projectedBalancePhp: 1975 })];
+  const before = structuredClone(rows);
+  const get = harness({ rows });
+  const toggle = (currency, checked) => control(get(), `Show ${currency} balance columns`).props.onChange({ target: { checked } });
+  button(get(), "Expand accounts").props.onClick();
+  const initial = renderToStaticMarkup(get());
+  toggle("USD", false);
+  let html = renderToStaticMarkup(get());
+  assert.deepEqual(accountColumns(html), ["34", "37"]);
+  assert.deepEqual(visibleRowIds(get()), ["usd", "php"]);
+  assert.deepEqual(amountCells(html), amountCells(initial));
+  for (const label of ["Account funds", "Credit cards"]) assert.deepEqual(runningValues(html, label), runningValues(initial, label));
+  control(get(), "Filter by currency").props.onChange({ target: { value: "USD" } });
+  assert.deepEqual(visibleRowIds(get()), ["usd"]);
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["34", "37"]);
+  button(get(), "Clear filters").props.onClick();
+  assert.deepEqual(visibleRowIds(get()), ["usd", "php"]);
+  assert.equal(control(get(), "Show USD balance columns").props.checked, false);
+  find(get(), (node) => node.type === "button" && node.props.className === "fpt-fullscreen-toggle").props.onClick();
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["34", "37"]);
+  toggle("PHP", false);
+  html = renderToStaticMarkup(get());
+  assert.deepEqual(accountColumns(html), []);
+  assert.match(html, /fpt-accounts-expanded/);
+  assert.doesNotMatch(html.match(/<thead>([\s\S]*?)<\/thead>/)[1], /colSpan="0"|rowSpan="2"/);
+  assert.deepEqual(visibleRowIds(get()), ["usd", "php"]);
+  toggle("USD", true);
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["1"]);
+  assert.deepEqual(rows, before);
+});
+
+test("individual column selection restores its currency and type while Show all accounts resets every column control", () => {
+  const get = harness({ rows: [row()] });
+  button(get(), "Expand accounts").props.onClick();
+  control(get(), "Show RCBC JCB balance column").props.onChange({ target: { checked: false } });
+  accountTypeCheckbox(get(), "Checking").props.onChange({ target: { checked: false } });
+  control(get(), "Show USD balance columns").props.onChange({ target: { checked: false } });
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["34"]);
+  assert.equal(control(get(), "Show Daily checking · ••1234 balance column").props.checked, false);
+  control(get(), "Show Daily checking · ••1234 balance column").props.onChange({ target: { checked: true } });
+  assert.equal(control(get(), "Show USD balance columns").props.checked, true);
+  assert.equal(accountTypeCheckbox(get(), "Checking").props.checked, true);
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["1", "34"]);
+  control(get(), "Show PHP balance columns").props.onChange({ target: { checked: false } });
+  accountTypeCheckbox(get(), "Credit cards").props.onChange({ target: { checked: false } });
+  control(get(), "Find accounts in column picker").props.onChange({ target: { value: "RCBC" } });
+  button(get(), "Show all accounts").props.onClick();
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["1", "34", "37"]);
+  assert.equal(control(get(), "Find accounts in column picker").props.value, "");
+  for (const currency of ["USD", "PHP"]) assert.equal(control(get(), `Show ${currency} balance columns`).props.checked, true);
+  for (const type of ["Checking", "Savings", "Credit cards"]) assert.equal(accountTypeCheckbox(get(), type).props.checked, true);
+});
+
+test("account search narrows the column chooser by account, currency and readable type without hiding selected columns or transactions", () => {
+  const get = harness({ rows: [row()] });
+  button(get(), "Expand accounts").props.onClick();
+  control(get(), "Find accounts in column picker").props.onChange({ target: { value: "rcbc php credit cards" } });
+  assert.ok(control(get(), "Show RCBC JCB balance column"));
+  assert.equal(control(get(), "Show Daily checking · ••1234 balance column"), undefined);
+  assert.equal(control(get(), "Show Peso savings balance column"), undefined);
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["1", "34", "37"]);
+  assert.deepEqual(visibleRowIds(get()), ["bill:internet:2026-11-20"]);
+  control(get(), "Find accounts in column picker").props.onChange({ target: { value: "no matching account" } });
+  assert.match(renderToStaticMarkup(get()), /No accounts match your search/);
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["1", "34", "37"]);
+});
+
+test("currency column preferences persist with type choices and restore safely from partial saved settings", () => {
+  const key = "finance:planner:account-columns:v1";
+  const initial = JSON.stringify({ checking: false, savings: true, credit: true, currencies: { USD: false, PHP: "false" } });
+  const values = new Map([[key, initial]]), writes = [];
+  const originalWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: (name) => values.get(name) ?? null,
+    setItem(name, value) { writes.push(name); values.set(name, value); } } };
+  try {
+    const get = effectHarness({ rows: [row()] });
+    get.render(); get.render();
+    assert.deepEqual(writes, []);
+    assert.equal(control(get.render(), "Show USD balance columns").props.checked, false);
+    assert.equal(control(get.render(), "Show PHP balance columns").props.checked, true, "Invalid saved values use a visible default");
+    button(get.render(), "Expand accounts").props.onClick();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(get.render())), ["34", "37"]);
+    control(get.render(), "Show PHP balance columns").props.onChange({ target: { checked: false } });
+    get.render();
+    assert.deepEqual(JSON.parse(values.get(key)), { checking: false, savings: true, credit: true, currencies: { USD: false, PHP: false } });
+    const remount = effectHarness({ rows: [row()] });
+    remount.render(); remount.render();
+    for (const currency of ["USD", "PHP"]) assert.equal(control(remount.render(), `Show ${currency} balance columns`).props.checked, false);
+    button(remount.render(), "Show all accounts").props.onClick();
+    remount.render();
+    assert.deepEqual(JSON.parse(values.get(key)), { checking: true, savings: true, credit: true, currencies: { USD: true, PHP: true } });
+  } finally { globalThis.window = originalWindow; }
+});
+
 test("saved account column preferences load without being overwritten and survive a new table mount", () => {
   const key = "finance:planner:account-columns:v1";
   const initial = JSON.stringify({ checking: false, savings: true, credit: true });
@@ -1004,7 +1100,7 @@ test("more filters expose their controls and invalid date ranges can be correcte
 test("loading disables every transaction filter and account column checkbox", () => {
   const tree = harness({ rows: [row()], loading: true })();
   for (const label of ["Filter transactions by account", "Transactions from date", "Transactions through date",
-    "Filter by category", "Filter by currency", "Filter by recurrence"])
+    "Filter by category", "Filter by currency", "Filter by recurrence", "Show USD balance columns", "Show PHP balance columns", "Find accounts in column picker"])
     assert.equal(control(tree, label)?.props.disabled, true, label);
   const columns = find(tree, (node) => node.type === "fieldset" &&
     find(node, (child) => child.props?.["aria-label"] === "Show RCBC JCB balance column"));

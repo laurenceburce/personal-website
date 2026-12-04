@@ -267,6 +267,16 @@ html:has(.fpt-fullscreen), body:has(.fpt-fullscreen) { overflow: hidden; }
 .fp-app .fpt-column-options input { flex: none; width: 16px; height: 16px; accent-color: #315f46; }
 .fp-app .fpt-column-options small { display: block; color: #52675b; font-size: 13px; }
 .fp-app .fpt-column-options > button { margin-top: 10px; padding: 6px 0; border: 0; background: none; color: #275f45; font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.fp-app .fpt-column-options .fpt-column-currencies { max-height: none; overflow: visible; margin: 14px 0; }
+.fp-app .fpt-column-currencies legend { padding: 0; color: #475569; font-size: 13px; font-weight: 600; }
+.fp-app .fpt-column-currencies > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
+.fp-app .fpt-column-currencies label { flex: 1 1 90px; min-height: 44px; box-sizing: border-box; padding: 9px 12px; border: 1px solid #d8e1eb; border-radius: 9px; background: #f8fafc; }
+.fp-app .fpt-column-currencies label:has(input:checked) { border-color: #b8d8c8; color: #126b4b; background: #eff8f3; }
+.fp-app .fpt-column-options .fpt-column-search { display: grid; gap: 7px; padding: 0; margin: 0 0 12px; cursor: default; }
+.fp-app .fpt-column-search > span { color: #475569; font-size: 13px; font-weight: 600; }
+.fp-app .fpt-column-options .fpt-column-search > input { box-sizing: border-box; flex: none; width: 100%; min-width: 0; min-height: 44px; height: auto; padding: 10px 12px; border: 1px solid #d8e1eb; border-radius: 9px; background: #fff; color: #334155; font: inherit; font-size: 14px; }
+.fp-app .fpt-column-options .fpt-column-account-list { max-height: 230px; overscroll-behavior: contain; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-column-picker[open] { flex: 1 1 100%; min-width: 0; }
 .fp-app .fpt-filter-panel { margin-bottom: 12px; padding: 15px; border: 1px solid #d4dfd8; border-radius: 9px; background: #f7faf8; }
 .fp-app .fpt-filter-fields { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .fp-app .fpt-filter-fields label { min-width: 0; }
@@ -364,6 +374,7 @@ html:has(.fpt-fullscreen), body:has(.fpt-fullscreen) { overflow: hidden; }
   .fp-app .fpt-account-filter select,
   .fp-app .fpt-filter-fields select,
   .fp-app .fpt-filter-fields input { font-size: 16px; }
+  .fp-app .fpt-column-options .fpt-column-search > input { font-size: 16px; }
   .fp-app .fpt-results-toolbar { gap: 12px; }
   .fp-app .fpt-results-toolbar .fpt-filter-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
   .fp-app .fpt-results-toolbar .fpt-filter-tabs button { flex: 0 0 auto; padding: 8px 12px; min-height: 40px; }

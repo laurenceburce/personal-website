@@ -193,8 +193,12 @@ additional schedule and savings-target columns.
   **Expand accounts** in the balance column
   reveals individual account columns across the whole table; **Collapse accounts**
   returns to the compact view. In the expanded view, **Account columns** lets you
-  show or hide **Checking**, **Savings**, and **Credit cards** separately. These
-  choices are saved in this browser; running totals and transactions stay the same.
+  show or hide **USD** and **PHP** balance columns, find an account by name, currency,
+  or type, and choose individual accounts. The expanded view also has separate
+  **Checking**, **Savings**, and **Credit cards** controls. Currency and type choices
+  are saved in this browser; running totals and transaction rows stay the same.
+  Selecting an individual account restores its currency and type if hidden;
+  **Show all accounts** restores every column and clears the account search.
   Expanded columns place **Running balance** at the far right. USD account groups
   use light blue shading and PHP groups light green. Readable account labels use
   **(US)** or **(PH)**; masked digits appear only when needed to distinguish accounts
