@@ -267,6 +267,11 @@ additional schedule and savings-target columns.
   replaces the generated record once. Known recorded entries remain in the dated
   transaction history while awaiting that match. Use **Record payment** or **Record receipt**
   to enter the actual date and amount, including early or partial payments.
+  If a received salary is already in the bank balance but its transaction has not
+  arrived in the feed, use **Record receipt** on that salary occurrence. This keeps
+  the deposit on its actual date, restores earlier balances, and prevents the same
+  salary being projected again. Editing the planned amount alone does not record
+  its receipt; the bank transaction replaces the recorded receipt when it arrives.
   A uniquely matched pending bank charge stays on its original planner row with a
   **Pending** label and bank merchant details. It is excluded from recorded spending
   and posted balance history, while its outstanding amount is projected once.

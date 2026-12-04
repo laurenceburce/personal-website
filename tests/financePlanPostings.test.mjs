@@ -509,6 +509,47 @@ const livePlanner = (entries = [], completed = []) => {
   return document;
 };
 
+test("a confirmed linked salary receipt preserves the bank balance and adopts its later bank deposit once", async () => {
+  const scheduledRowId = `salary:${today}`;
+  const receipt = entry({ id: "salary-receipt", description: "Salary", kind: "income", amount: 100,
+    currency: "USD", accountId: 1, scheduledRowId });
+  const document = livePlanner([receipt], [completion(receipt.id)]);
+  document.salary = { amount: 260, currency: "USD", accountId: 1, firstPayDate: today, payFrequency: "biweekly" };
+  Object.assign(document.plans[0], { includeIncome: true,
+    rowOverrides: [{ rowId: scheduledRowId, amount: 100 }] });
+  const account = { ...bank(1, 300), currency: "USD" };
+  const store = ledger([account], document);
+  const assertSingleSalary = () => {
+    const rows = visibleLedgerPlan(store, document).filter((row) => row.date === today && row.kind === "income");
+    assert.equal(rows.length, 1, "the recorded receipt replaces the salary forecast");
+    assert.equal(rows[0].completionKey || rows[0].id, "entry:salary-receipt");
+    assert.equal(rows[0].completed, true);
+    assert.equal(rows[0].amount, 100);
+  };
+
+  await store.refresh(); await store.refresh();
+  assert.equal(store.rows().length, 1);
+  const provisionalId = store.rows()[0].id;
+  assert.equal(financePlanTransactionMetadata(store.rows()[0]).awaitingBankSync, true);
+  assert.equal(financePlanTransactionMetadata(store.rows()[0]).planScheduledRowId, scheduledRowId);
+  assert.equal(store.accounts()[0].nativeCurrentBalance, 300, "the bank balance already includes the confirmed income");
+  assertSingleSalary();
+
+  store.add({ id: 9, account_id: 1, transaction_date: today, kind: "income", currency: "USD", amount: 100,
+    merchant: "Electronic Deposit Employer", external_provider: "plaid", external_transaction_id: "posted-payroll" });
+  await store.refresh(); await store.refresh();
+  assert.equal(store.rows().length, 1, "the imported deposit replaces the provisional receipt");
+  const [imported] = store.rows();
+  assert.equal(imported.id, 9);
+  assert.notEqual(imported.id, provisionalId);
+  assert.equal(imported.merchant, "Electronic Deposit Employer");
+  assert.equal(imported.source_plan_row_id, "entry:salary-receipt");
+  assert.equal(financePlanTransactionMetadata(imported).awaitingBankSync, false);
+  assert.equal(financePlanTransactionMetadata(imported).planScheduledRowId, scheduledRowId);
+  assert.equal(store.accounts()[0].nativeCurrentBalance, 300);
+  assertSingleSalary();
+});
+
 test("saved same-day order sets new manual live-payment amounts and later reordering preserves posted receipts", async () => {
   for (const generatedBill of [false, true]) for (const paymentFirst of [false, true]) {
     const payment = entry({ id: "pay", description: "Pay card", kind: "transfer", accountId: null,

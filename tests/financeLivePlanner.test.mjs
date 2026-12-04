@@ -4,12 +4,65 @@ import { filterLivePlannerRows, getLivePlannerAnalytics, getLivePlannerComputati
 import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
 import { orderPlanRows } from "../app/lib/financePlanRowOrder.mjs";
 import { buildPlanRows } from "../app/lib/financePlanner.mjs";
+import { financePlanPostingSpecs, financePlanTransactionMetadata } from "../app/lib/financePlanPostings.mjs";
 
 const today = "2026-11-18";
 const range = { startDate: today, endDate: "2027-01-01" };
 const account = (id, type, balance, currency = "USD") => ({ id, name: `Account ${id}`, type, currency, nativeCurrentBalance: balance });
 const movement = (accountId, amount, currency = "USD", extra = {}) => ({ accountId, amount, currency, ...extra });
 const flow = (id, date, moves, extra = {}) => ({ id, date, source: "manual", kind: "expense", amount: 10, accountMovements: moves, ...extra });
+
+test("an already-received linked salary restores prior-day history without changing the bank balance or projecting the receipt twice", () => {
+  const date = "2026-11-18";
+  const received = { id: "received-payroll", date, description: "Salary", kind: "income", amount: 60,
+    currency: "USD", accountId: 1, recurrence: "once", amountMode: "fixed", scheduledRowId: `salary:${date}` };
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-17", endDate: "2026-12-02",
+    includeIncome: true, includeTransactions: true, includeAllocations: false, includeAnnualReserve: false,
+    openingUsd: 0, openingPhp: 0, accountLinks: { availableUsdAccountId: 1 }, entries: [received],
+    rowOverrides: [{ rowId: `salary:${date}`, date, description: "Salary", amount: 60 }],
+    completedRows: [{ rowId: "entry:received-payroll", completedAt: `${date}T12:00:00.000Z` }] };
+  const document = { salary: { amount: 216.67, currency: "USD", payFrequency: "biweekly", firstPayDate: date, accountId: 1 },
+    bills: [], allocations: [], plans: [plan] };
+  const rawAccount = { id: 1, name: "Bank checking", account_type: "checking", currency: "USD", opening_balance: 0,
+    current_balance: 260, external_provider: "plaid", external_account_id: "checking" };
+  const accounts = [{ ...account(1, "checking", 260), isLinked: true }];
+  const prior = { id: 1, date: "2026-11-17", kind: "expense", amount: 20, currency: "USD", accountId: 1,
+    merchant: "Earlier purchase", provider: "plaid" };
+  const specs = financePlanPostingSpecs(document, [rawAccount], [], { today: date, rate: 58 });
+  assert.equal(specs.length, 1);
+  const spec = specs[0];
+  assert.equal(spec.amount, 60);
+  assert.equal(spec.awaitingBankSync, true);
+  assert.equal(spec.planScheduledRowId, `salary:${date}`);
+  const receipt = { ...financePlanTransactionMetadata({ source_plan_id: spec.planId, source_plan_row_id: spec.rowId,
+    source_plan_leg: spec.leg, plan_generated: 1, plan_provisional: 1, plan_record_json: JSON.stringify(spec) }),
+    id: 2, date: spec.date, accountId: spec.accountId, kind: spec.kind, amount: spec.amount,
+    currency: spec.currency, merchant: spec.description, category: spec.category };
+  const transactions = [prior, receipt];
+  const input = { plan, document, accounts, transactions };
+  const before = structuredClone(input);
+  const nativeRows = buildPlanRows(plan, document, 58, { accounts, transactions, today: date });
+  const ordered = orderPlanRows(buildAccountPlan(plan, document, 58, { accounts, rows: nativeRows, today: date }).rows, plan);
+  const rows = withLivePlannerAccountSnapshots({ accounts, rows: ordered, today: date,
+    historyTransactions: transactions, historyFrom: plan.startDate, historyThrough: date, historyComplete: true,
+    includePlannedInRecordedSnapshots: true });
+  const priorRow = rows.find((row) => row.transactionId === prior.id);
+  assert.equal(priorRow.accountBalanceSnapshot[0].balance, 200, "the later received deposit is reversed out of the prior day");
+  const income = rows.filter((row) => row.date === date && row.kind === "income");
+  assert.equal(income.length, 1, "the receipt and its scheduled salary are one logical transaction");
+  assert.equal(income[0].amount, 60);
+  assert.equal(income[0].completed, true);
+  assert.equal(income[0].awaitingBankSync, true);
+  assert.equal(income[0].accountBalanceSnapshot[0].balance, 260);
+  const future = rows.find((row) => row.source === "salary" && row.date === "2026-12-02");
+  assert.equal(future.amount, 100, "a one-off actual amount does not change the next scheduled salary");
+  assert.equal(future.accountBalanceSnapshot[0].balance, 360);
+  const analytics = getLivePlannerAnalytics({ accounts, rows, today: date,
+    range: { startDate: plan.startDate, endDate: plan.endDate } });
+  assert.equal(analytics.assets.USD.current, 260);
+  assert.equal(analytics.assets.USD.projected, 360);
+  assert.deepEqual(input, before);
+});
 
 test("view range validation and computation dates preserve history without extending a historical query to today", () => {
   assert.deepEqual(getLivePlannerRange({ today }), { startDate: "2026-11-04", endDate: "2027-02-16" });
