@@ -192,9 +192,9 @@ additional schedule and savings-target columns.
   both appear row by row. Loans remain in their individual account columns.
   **Expand accounts** in the balance column
   reveals individual account columns across the whole table; **Collapse accounts**
-  returns to the compact view. In the expanded view, **Account columns** lets you
+  returns to the compact view. Under **Filters → Columns**, you can
   show or hide **USD** and **PHP** balance columns, find an account by name, currency,
-  or type, and choose individual accounts. The expanded view also has separate
+  or type, and choose individual accounts. This section also has separate
   **Checking**, **Savings**, and **Credit cards** controls. Currency and type choices
   are saved in this browser; running totals and transaction rows stay the same.
   Selecting an individual account restores its currency and type if hidden;
@@ -209,12 +209,13 @@ additional schedule and savings-target columns.
   follow that sequence. Clear search and status filters before reordering;
   the starting balances row stays first and dates stay chronological.
   Open the draggable **Planner tools** button for **Add transaction** and **Filters**.
-  Its floating filter panel includes timeline dates, search, status, and account controls,
-  and stays available in full screen. Closing it preserves your filters and column choices.
+  Its floating panel has **Transactions**, **Columns**, and **Timeline** tabs,
+  and stays available in full screen. A fixed footer shows the matching transaction
+  count and a **Done** button. Switching tabs or closing the panel preserves your choices.
   Search by transaction name, category, merchant, or account, or choose a specific
-  transaction account (including either side of a transfer). **More filters** adds
-  inclusive dates, category, currency, and repeating or one-time activity within the
-  loaded timeline. Combine these with status filters and use **Clear filters** to
+  transaction account (including either side of a transfer). **Transactions** groups
+  status, inclusive dates, category, currency, and repeating or one-time activity within the
+  loaded timeline. Use **Timeline** to load a different date range, or **Clear filters** to
   reset rows while keeping account column choices. Calculated balances stay intact.
   **Reserves & planning notes**
   below the table contains statement, reserve, conversion, and matching evidence.

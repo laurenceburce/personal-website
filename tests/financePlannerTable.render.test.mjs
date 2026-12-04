@@ -78,6 +78,9 @@ const accountTypeCheckbox = (tree, label) => {
 };
 const accountColumns = (html) => [...new Set([...html.matchAll(/<th\b[^>]*data-account-id="([^"]+)"/g)].map((match) => match[1]))];
 const control = (tree, label) => find(tree, (node) => node.props?.["aria-label"] === label);
+const selectStatus = (tree, value) => control(tree, "Filter by status").props.onChange({ target: { value } });
+const filterTab = (tree, label) => find(tree, (node) => node.props?.role === "tab" && node.props.children === label);
+const filterPanel = (tree, label) => find(tree, (node) => node.props?.role === "tabpanel" && node.props.id === filterTab(tree, label)?.props["aria-controls"]);
 const visibleRowIds = (tree) => [...renderToStaticMarkup(tree).matchAll(/data-row-id="([^"]+)"/g)].map((match) => match[1]);
 const accountCell = (html, id) => html.match(new RegExp(`<td\\b[^>]*data-account-id="${id}"[^>]*>([\\s\\S]*?)<\\/td>`))?.[1];
 const changeTags = (html, id) => [...accountCell(html, id).matchAll(/<span class="[^"]*fpt-change-tag[^"]*"[^>]*>(.*?)<\/span>/g)].map((match) => match[1]);
@@ -121,6 +124,75 @@ test("floating planner filters and expanded account columns persist across full 
   const body = renderToStaticMarkup(tree).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1];
   assert.match(body, /Internet/);
   assert.doesNotMatch(body, /Coffee/);
+});
+
+test("organized filter sections retain transaction, column and timeline state when switching or reopening", () => {
+  const timeline = createElement("input", { type: "date", "aria-label": "Timeline draft", defaultValue: "2026-11-01" });
+  const rows = [row({ id: "usd" }), row({ id: "php", currency: "PHP", accountId: 34, usd: 0, php: -25 })];
+  const before = structuredClone(rows);
+  const get = harness({ rows, children: timeline });
+  const labels = ["Transactions", "Columns", "Timeline"];
+  for (const label of labels) {
+    const tab = filterTab(get(), label);
+    assert.ok(tab, `Missing filter section ${label}`);
+    assert.equal(tab.props["aria-selected"], label === "Transactions");
+    assert.equal(tab.props.tabIndex, label === "Transactions" ? 0 : -1);
+    assert.equal(filterPanel(get(), label).props.hidden, label !== "Transactions");
+    assert.equal(filterPanel(get(), label).props["aria-labelledby"], tab.props.id);
+  }
+  control(get(), "Filter by currency").props.onChange({ target: { value: "USD" } });
+  filterTab(get(), "Columns").props.onClick();
+  control(get(), "Show USD balance columns").props.onChange({ target: { checked: false } });
+  control(get(), "Find accounts in column picker").props.onChange({ target: { value: "peso" } });
+  assert.equal(filterPanel(get(), "Transactions").props.hidden, true);
+  assert.equal(filterPanel(get(), "Columns").props.hidden, false);
+  assert.deepEqual(visibleRowIds(get()), ["usd"]);
+  assert.deepEqual(accountColumns(renderToStaticMarkup(get())), ["34", "37"]);
+  filterTab(get(), "Timeline").props.onClick();
+  assert.equal(filterPanel(get(), "Timeline").props.hidden, false);
+  assert.equal(control(get(), "Timeline draft"), timeline, "timeline editor remains mounted rather than recreated");
+  const tools = () => find(get(), (node) => node.type?.name === "FinancePlannerToolbar");
+  tools().props.onToggleFilters();
+  assert.equal(tools().props.filtersOpen, true);
+  tools().props.onCloseFilters();
+  tools().props.onToggleFilters();
+  assert.equal(filterTab(get(), "Timeline").props["aria-selected"], true);
+  filterTab(get(), "Transactions").props.onClick();
+  assert.equal(control(get(), "Filter by currency").props.value, "USD");
+  assert.equal(control(get(), "Show USD balance columns").props.checked, false);
+  assert.equal(control(get(), "Find accounts in column picker").props.value, "peso");
+  button(get(), "Clear filters").props.onClick();
+  assert.deepEqual(visibleRowIds(get()), ["usd", "php"]);
+  assert.equal(control(get(), "Show USD balance columns").props.checked, false);
+  assert.deepEqual(rows, before);
+});
+
+test("filter section keyboard navigation wraps and supports Home and End with matching focus", () => {
+  const get = harness({ rows: [row()] });
+  const labels = ["Transactions", "Columns", "Timeline"];
+  let focused = -1;
+  const scrolls = [];
+  const targets = labels.map((label, index) => ({ focus() { focused = index; } }));
+  const navigate = (key, expected) => {
+    const navigation = find(get(), (node) => node.props?.className === "fpt-filter-navigation");
+    const event = { key, currentTarget: { querySelectorAll(selector) {
+      assert.equal(selector, '[role="tab"]'); return targets;
+    }, closest(selector) {
+      assert.equal(selector, ".fpt-tools-panel-body");
+      return { scrollTo(options) { scrolls.push(options); } };
+    } }, preventDefault() { this.prevented = true; } };
+    navigation.props.onKeyDown(event);
+    assert.equal(event.prevented, true);
+    assert.equal(focused, labels.indexOf(expected));
+    assert.deepEqual(scrolls.at(-1), { top: 0, behavior: "instant" });
+    assert.equal(filterTab(get(), expected).props["aria-selected"], true);
+    for (const label of labels) assert.equal(filterPanel(get(), label).props.hidden, label !== expected);
+  };
+  navigate("ArrowLeft", "Timeline");
+  navigate("ArrowRight", "Transactions");
+  navigate("End", "Timeline");
+  navigate("Home", "Transactions");
+  navigate("ArrowRight", "Columns");
 });
 
 test("full-screen table zoom starts smaller and leaves normal table sizing and financial rows intact", () => {
@@ -291,10 +363,11 @@ test("checking, savings and credit card column toggles remain independent withou
   const props = { rows, accounts: bank };
   const before = structuredClone(props);
   const get = harness(props);
-  assert.doesNotMatch(renderToStaticMarkup(get()), /<legend>Account columns<\/legend>/);
+  assert.equal(filterPanel(get(), "Columns").props.hidden, true);
+  assert.ok(accountTypeCheckbox(get(), "Checking"), "column controls remain mounted in compact mode");
   button(get(), "Expand accounts").props.onClick();
   const initial = renderToStaticMarkup(get());
-  assert.match(initial, /<fieldset\b[^>]*>[\s\S]*?<legend>Account columns<\/legend>/);
+  assert.ok(accountTypeCheckbox(get(), "Checking"));
   for (const label of ["Checking", "Savings", "Credit cards"]) assert.equal(accountTypeCheckbox(get(), label).props.checked, true);
   const rowIds = (html) => [...html.matchAll(/<tr\b[^>]*data-row-id="([^"]+)"/g)].map((match) => match[1]);
   const totals = (html) => [...html.matchAll(/<td class="fpt-projection"[^>]*>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
@@ -666,9 +739,9 @@ test("carried overdue statements use the bank due date in status filters even on
     scheduledPaymentDate: "2026-11-10", carriedPayment: true, missedPayment: true, paymentOverdue: true,
     statementBalance: 25, paidAmount: 0 })] });
   assert.match(renderToStaticMarkup(get()), /fpt-row-overdue/);
-  button(get(), "Overdue").props.onClick();
+  selectStatus(get(), "overdue");
   assert.match(renderToStaticMarkup(get()), /data-row-id="overdue-card"/);
-  button(get(), "Upcoming").props.onClick();
+  selectStatus(get(), "upcoming");
   assert.doesNotMatch(renderToStaticMarkup(get()), /data-row-id="overdue-card"/);
 });
 
@@ -793,25 +866,25 @@ test("pending bank matches have their own filter and join recorded activity only
     row({ id: "posted", date: today, description: "Posted coffee", completed: true, recordedInAccounts: true })];
   const before = structuredClone(rows);
   const get = harness({ rows });
-  button(get(), "Pending").props.onClick();
+  selectStatus(get(), "pending");
   let html = renderToStaticMarkup(get());
   assert.match(html, /Pending OpenAI/);
   assert.doesNotMatch(html, /Missed rent|Posted coffee/);
   assert.match(html, /1 of 3 transaction/);
-  button(get(), "Recorded").props.onClick();
+  selectStatus(get(), "recorded");
   html = renderToStaticMarkup(get());
   assert.match(html, /Posted coffee/);
   assert.doesNotMatch(html, /Pending OpenAI|Missed rent/);
-  button(get(), "Overdue").props.onClick();
+  selectStatus(get(), "overdue");
   html = renderToStaticMarkup(get());
   assert.match(html, /Missed rent/);
   assert.doesNotMatch(html, /Pending OpenAI|Posted coffee/);
   assert.deepEqual(rows, before);
   const settled = harness({ rows: [{ ...pendingRow, bankPending: false, pendingTransactionIds: [], pendingTransactions: [],
     completed: true, recordedInAccounts: true, completionSource: "transaction", transactionId: 901 }] });
-  button(settled(), "Pending").props.onClick();
+  selectStatus(settled(), "pending");
   assert.match(renderToStaticMarkup(settled()), /No transactions match/);
-  button(settled(), "Recorded").props.onClick();
+  selectStatus(settled(), "recorded");
   const settledBody = renderToStaticMarkup(settled()).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1];
   assert.match(settledBody, /fpt-status-done">Done/);
   assert.doesNotMatch(settledBody, />Pending<|>Past due</);
@@ -957,18 +1030,18 @@ test("status and search filters preserve precomputed balances and source rows", 
     row({ id: "future", description: "Future internet", balanceUsd: 425 })];
   const before = structuredClone(rows);
   const get = harness({ rows });
-  button(get(), "Upcoming").props.onClick();
+  selectStatus(get(), "upcoming");
   let html = renderToStaticMarkup(get());
   assert.match(html, /Future internet/);
   assert.doesNotMatch(html, /Overdue rent|Paid coffee/);
   assert.match(html, /\$425\.00/);
-  button(get(), "Recorded").props.onClick();
+  selectStatus(get(), "recorded");
   html = renderToStaticMarkup(get());
   assert.match(html, /Paid coffee/);
   assert.doesNotMatch(html, /Future internet|Overdue rent/);
-  button(get(), "Overdue").props.onClick();
+  selectStatus(get(), "overdue");
   assert.match(renderToStaticMarkup(get()), /Overdue rent/);
-  button(get(), "All").props.onClick();
+  selectStatus(get(), "all");
   find(get(), (node) => node.type === "input" && node.props.type === "search").props.onChange({ target: { value: "1234" } });
   assert.match(renderToStaticMarkup(get()), /3 of 3 transactions/);
   find(get(), (node) => node.type === "input" && node.props.type === "search").props.onChange({ target: { value: "missing" } });
@@ -1066,22 +1139,16 @@ test("Done status finds completed planner rows separately from recorded account 
     row({ id: "recorded", completed: true, recordedInAccounts: true }),
     row({ id: "planned" }),
   ] });
-  button(get(), "Done").props.onClick();
+  selectStatus(get(), "done");
   assert.deepEqual(visibleRowIds(get()), ["done"]);
-  button(get(), "Recorded").props.onClick();
+  selectStatus(get(), "recorded");
   assert.deepEqual(visibleRowIds(get()), ["recorded"]);
 });
 
-test("more filters expose their controls and invalid date ranges can be corrected or cleared", () => {
+test("transaction date filters are directly available and invalid ranges can be corrected or cleared", () => {
   const get = harness({ rows: [row()] });
-  const more = () => find(get(), (node) => node.type === "button" && node.props.className === "fpt-more-filters" && node.props["aria-controls"]);
-  const panel = () => control(get(), "More transaction filters");
-  assert.equal(more().props["aria-expanded"], false);
-  assert.equal(panel().props.hidden, true);
-  assert.equal(more().props["aria-controls"], panel().props.id);
-  more().props.onClick();
-  assert.equal(more().props["aria-expanded"], true);
-  assert.equal(panel().props.hidden, false);
+  assert.equal(filterPanel(get(), "Transactions").props.hidden, false);
+  assert.equal(find(get(), (node) => node.type === "details" && node.props.className === "fpt-column-picker"), undefined);
   control(get(), "Transactions from date").props.onChange({ target: { value: "2026-11-21" } });
   control(get(), "Transactions through date").props.onChange({ target: { value: "2026-11-20" } });
   assert.ok(find(get(), (node) => node.props?.role === "alert"));
@@ -1089,8 +1156,6 @@ test("more filters expose their controls and invalid date ranges can be correcte
   control(get(), "Transactions from date").props.onChange({ target: { value: "2026-11-20" } });
   assert.equal(find(get(), (node) => node.props?.role === "alert"), undefined);
   assert.deepEqual(visibleRowIds(get()), ["bill:internet:2026-11-20"]);
-  more().props.onClick();
-  assert.equal(panel().props.hidden, true);
   assert.match(plain(renderToStaticMarkup(get())), /1 active filter/);
   button(get(), "Clear filters").props.onClick();
   assert.equal(control(get(), "Transactions from date").props.value, "");
@@ -1100,13 +1165,12 @@ test("more filters expose their controls and invalid date ranges can be correcte
 test("loading disables every transaction filter and account column checkbox", () => {
   const tree = harness({ rows: [row()], loading: true })();
   for (const label of ["Filter transactions by account", "Transactions from date", "Transactions through date",
-    "Filter by category", "Filter by currency", "Filter by recurrence", "Show USD balance columns", "Show PHP balance columns", "Find accounts in column picker"])
+    "Filter by category", "Filter by currency", "Filter by status", "Filter by recurrence", "Show USD balance columns", "Show PHP balance columns", "Find accounts in column picker"])
     assert.equal(control(tree, label)?.props.disabled, true, label);
   const columns = find(tree, (node) => node.type === "fieldset" &&
     find(node, (child) => child.props?.["aria-label"] === "Show RCBC JCB balance column"));
   assert.equal(columns.props.disabled, true, "column checkboxes inherit the disabled fieldset");
-  for (const label of ["All", "Upcoming", "Recorded", "Done", "Overdue", "Jump to current"])
-    assert.equal(button(tree, label)?.props.disabled, true, label);
+  assert.equal(button(tree, "Jump to current")?.props.disabled, true);
 });
 
 test("record and editable recurring actions pass the original row and entry without mutating finances", () => {
@@ -1234,9 +1298,9 @@ test("account list order is stable through filters and excludes inactive or unsu
   button(get(), "Expand accounts").props.onClick();
   const before = accountColumns(renderToStaticMarkup(get()));
   assert.deepEqual(before, ["1", "34", "37"]);
-  button(get(), "Upcoming").props.onClick();
+  selectStatus(get(), "upcoming");
   assert.deepEqual(accountColumns(renderToStaticMarkup(get())), before);
-  button(get(), "Recorded").props.onClick();
+  selectStatus(get(), "recorded");
   assert.deepEqual(accountColumns(renderToStaticMarkup(get())), before);
 });
 
@@ -1414,7 +1478,7 @@ test("table scrolls its own viewport once per range and preserves manual positio
   assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["1", "34", "37"]);
   tree = get.render({ rows: rows.map((entry) => ({ ...entry })) });
   assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["1", "34", "37"], "refresh keeps expanded columns open");
-  button(tree, "Upcoming").props.onClick();
+  selectStatus(tree, "upcoming");
   tree = get.render();
   assert.equal(get.scroller.scrollTop, 50);
   assert.equal(get.calls.length, 2, "filtering account columns cannot re-anchor the table");

@@ -26,6 +26,7 @@ const ACCOUNT_COLUMN_TYPES = [["checking", "Checking"], ["savings", "Savings"], 
 const ACCOUNT_COLUMN_STORAGE_KEY = "finance:planner:account-columns:v1";
 const defaultAccountColumns = () => ({ checking: true, savings: true, credit: true });
 const defaultAccountCurrencies = () => ({ USD: true, PHP: true });
+const FILTER_SECTIONS = [["transactions", "Transactions"], ["columns", "Columns"], ["timeline", "Timeline"]];
 
 function creditCardBalances(row, accounts) {
   const snapshots = new Map((row.accountBalanceSnapshot || []).map((item) => [Number(item.accountId), item]));
@@ -235,7 +236,7 @@ export default function FinancePlannerTable({
   onEdit, onDelete, onEditOccurrence, onResetOccurrence, onToggleComplete, onRecord, onMoveRow,
 }) {
   const [filters, setFilters] = useState(DEFAULT_PLANNER_FILTERS);
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [filterSection, setFilterSection] = useState("transactions");
   const [accountsExpanded, setAccountsExpanded] = useState(false);
   const [visibleAccountTypes, setVisibleAccountTypes] = useState(defaultAccountColumns);
   const [visibleAccountCurrencies, setVisibleAccountCurrencies] = useState(defaultAccountCurrencies);
@@ -286,7 +287,6 @@ export default function FinancePlannerTable({
   })).filter((group) => group.accounts.length);
   const currentId = current == null ? null : String(current.id);
   const tableId = `planner-transactions-${encodeURIComponent(String(plan.id || "live"))}`;
-  const filterId = `${tableId}-filters`;
   const windowKey = `${viewKey ?? `${plan.id}:${plan.startDate}:${plan.endDate}`}:${today}`;
   const visible = filterPlannerTransactions(rows, filters, { accounts, plan, today });
   // Group only consecutive visible dates so filters keep valid row spans.
@@ -298,9 +298,6 @@ export default function FinancePlannerTable({
     index = end;
   }
   const filterCount = getPlannerFilterCount(filters);
-  const moreFilterCount = getPlannerFilterCount({ ...DEFAULT_PLANNER_FILTERS,
-    fromDate: filters.fromDate, throughDate: filters.throughDate, category: filters.category,
-    currency: filters.currency, recurrence: filters.recurrence });
   const filtered = filterCount > 0;
   const invalidDates = Boolean(filters.fromDate && filters.throughDate && filters.fromDate > filters.throughDate);
   const transactionCount = visible.filter((row) => !row.isOpeningBalance).length;
@@ -364,6 +361,7 @@ export default function FinancePlannerTable({
     captureColumnAnchor();
     const next = { ...visibleAccountTypes, [type]: checked };
     setVisibleAccountTypes(next);
+    setAccountsExpanded(true);
     saveColumnPreferences(next, visibleAccountCurrencies);
   };
   const changeAccountCurrencyVisibility = (currency, checked) => {
@@ -389,6 +387,10 @@ export default function FinancePlannerTable({
     setAccountsExpanded(true);
   };
   const jumpToCurrent = () => { clear(); setJumpRequest((request) => request + 1); };
+  const chooseFilterSection = (id, event) => {
+    setFilterSection(id);
+    event?.currentTarget?.closest?.(".fpt-tools-panel-body")?.scrollTo({ top: 0, behavior: "instant" });
+  };
   const tableStyle = expanded ? { width: `${1010 + accountColumns.length * 190}px`, minWidth: "100%" } : {};
   if (fullscreen) tableStyle.zoom = zoom / 100;
   return <section className={`fpt-planner-table${expanded ? " fpt-accounts-expanded" : ""}${fullscreen ? " fpt-fullscreen" : ""}`}
@@ -432,37 +434,106 @@ export default function FinancePlannerTable({
     </div>
     <FinancePlannerToolbar filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((value) => !value)}
       onCloseFilters={() => setFiltersOpen(false)} filterCount={filterCount}
-      onAddTransaction={onAddTransaction} busy={busy || addTransactionDisabled} loading={loading}>
-    <div className="fpt-toolbar" id={`${tableId}-controls`}>
-      <label className="fpt-search"><span className="fp-sr-only">Search transactions</span>
-        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-        <input type="search" placeholder="Search names, categories or accounts" value={filters.search} disabled={loading}
-          onChange={(event) => setFilter("search", event.target.value)} />
-      </label>
-      <label className="fpt-account-filter"><span className="fp-sr-only">Filter transactions by account</span>
-        <select aria-label="Filter transactions by account" value={filters.account} disabled={loading}
-          onChange={(event) => setFilter("account", event.target.value)}>
-          <option value="all">All transaction accounts</option>
-          <option value="unassigned">Unassigned accounts</option>
-          {filterAccounts.map((account) => <option key={account.id} value={String(account.id)}>
-            {accountName(account)} · {account.currency}
-          </option>)}
-          {unknownAccountIds.map((id) => <option key={id} value={id}>Account #{id}</option>)}
-          {!["all", "unassigned"].includes(filters.account) && !filterAccounts.some((account) => String(account.id) === filters.account) &&
-            !unknownAccountIds.includes(filters.account) && <option value={filters.account}>Selected account (unavailable)</option>}
-        </select>
-      </label>
-      <button type="button" className="fpt-more-filters" aria-expanded={filtersExpanded} aria-controls={filterId}
-        disabled={loading} onClick={() => setFiltersExpanded((value) => !value)}>
-        More filters{moreFilterCount > 0 && <span>{moreFilterCount}</span>}
-      </button>
-      <details className="fpt-column-picker">
-        <summary>Account columns <span>{accountColumns.length}/{allAccountColumns.length}</span></summary>
-        <div className="fpt-column-options">
-          <strong>Balance columns</strong>
-          <p>Choose currencies and accounts to display. Transaction rows and running totals stay the same.</p>
+      onAddTransaction={onAddTransaction} busy={busy || addTransactionDisabled}
+      footer={<>
+        <span className="fpt-filter-result-count">{transactionCount}{filtered ? ` of ${totalTransactionCount}` : ""} {transactionCount === 1 ? "transaction" : "transactions"}</span>
+        <button type="button" className="fp-button fp-primary" onClick={() => setFiltersOpen(false)}>Done</button>
+      </>}>
+      <div className="fpt-filter-navigation" role="tablist" aria-label="Planner filter sections" onKeyDown={(event) => {
+        const index = FILTER_SECTIONS.findIndex(([id]) => id === filterSection);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? FILTER_SECTIONS.length - 1
+          : event.key === "ArrowRight" ? (index + 1) % FILTER_SECTIONS.length
+            : event.key === "ArrowLeft" ? (index - 1 + FILTER_SECTIONS.length) % FILTER_SECTIONS.length : null;
+        if (next === null) return;
+        event.preventDefault();
+        chooseFilterSection(FILTER_SECTIONS[next][0], event);
+        event.currentTarget.querySelectorAll('[role="tab"]')[next]?.focus();
+      }}>
+        {FILTER_SECTIONS.map(([id, label]) => <button key={id} type="button" className="fpt-filter-tab"
+          role="tab" id={`${tableId}-${id}-tab`} aria-controls={`${tableId}-${id}-panel`}
+          aria-selected={filterSection === id} tabIndex={filterSection === id ? 0 : -1}
+          onClick={(event) => chooseFilterSection(id, event)}>{label}</button>)}
+      </div>
+      <section className="fpt-filter-section" role="tabpanel" id={`${tableId}-transactions-panel`}
+        aria-labelledby={`${tableId}-transactions-tab`} hidden={filterSection !== "transactions"}>
+        <div className="fpt-filter-section-heading"><h3>Filter transactions</h3>
+          <button type="button" className="fpt-clear-filters" disabled={loading || !filtered} onClick={clear}>Clear filters</button>
+        </div>
+        <div className="fpt-transaction-fields">
+          <label className="fpt-filter-field fpt-filter-wide"><span>Search</span>
+            <div className="fpt-filter-search">
+              <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+              <input type="search" aria-label="Search transactions" placeholder="Name, merchant, category or account" value={filters.search} disabled={loading}
+                onChange={(event) => setFilter("search", event.target.value)} />
+            </div>
+          </label>
+          <label className="fpt-filter-field fpt-filter-wide"><span>Account</span>
+            <select aria-label="Filter transactions by account" value={filters.account} disabled={loading}
+              onChange={(event) => setFilter("account", event.target.value)}>
+              <option value="all">All transaction accounts</option>
+              <option value="unassigned">Unassigned accounts</option>
+              {filterAccounts.map((account) => <option key={account.id} value={String(account.id)}>
+                {accountName(account)} · {account.currency}
+              </option>)}
+              {unknownAccountIds.map((id) => <option key={id} value={id}>Account #{id}</option>)}
+              {!["all", "unassigned"].includes(filters.account) && !filterAccounts.some((account) => String(account.id) === filters.account) &&
+                !unknownAccountIds.includes(filters.account) && <option value={filters.account}>Selected account (unavailable)</option>}
+            </select>
+          </label>
+          <label className="fpt-filter-field"><span>Status</span>
+            <select aria-label="Filter by status" value={filters.status} disabled={loading}
+              onChange={(event) => setFilter("status", event.target.value)}>
+              {[["all", "All statuses"], ["upcoming", "Upcoming"], ["pending", "Pending"], ["recorded", "Recorded"], ["overdue", "Overdue"], ["done", "Done"], ["removed", "Removed"]]
+                .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label className="fpt-filter-field"><span>Currency</span>
+            <select aria-label="Filter by currency" value={filters.currency} disabled={loading}
+              onChange={(event) => setFilter("currency", event.target.value)}>
+              <option value="all">All currencies</option><option value="USD">USD</option><option value="PHP">PHP</option>
+            </select>
+          </label>
+          <label className="fpt-filter-field"><span>Category</span>
+            <select aria-label="Filter by category" value={filters.category} disabled={loading}
+              onChange={(event) => setFilter("category", event.target.value)}>
+              <option value="all">All categories</option>
+              {PLAN_ROW_CATEGORIES.map((category) => <option key={category.key} value={category.key}>{category.label}</option>)}
+            </select>
+          </label>
+          <label className="fpt-filter-field"><span>Repeats</span>
+            <select aria-label="Filter by recurrence" value={filters.recurrence} disabled={loading}
+              onChange={(event) => setFilter("recurrence", event.target.value)}>
+              <option value="all">All transactions</option><option value="recurring">Repeating</option><option value="once">One-time</option>
+            </select>
+          </label>
+          <label className="fpt-filter-field"><span>From date</span>
+            <input type="date" aria-label="Transactions from date" value={filters.fromDate}
+              min="1900-01-01" max={filters.throughDate || "2200-12-31"} disabled={loading}
+              aria-invalid={invalidDates || undefined} onChange={(event) => setFilter("fromDate", event.target.value)} />
+          </label>
+          <label className="fpt-filter-field"><span>Through date</span>
+            <input type="date" aria-label="Transactions through date" value={filters.throughDate}
+              min={filters.fromDate || "1900-01-01"} max="2200-12-31" disabled={loading}
+              aria-invalid={invalidDates || undefined} onChange={(event) => setFilter("throughDate", event.target.value)} />
+          </label>
+        </div>
+        {invalidDates && <p className="fpt-filter-error" role="alert">Through date must be on or after From date.</p>}
+        <p className="fpt-filter-hint">Filters narrow the loaded activity. Use Timeline to load a different date range.</p>
+      </section>
+      <section className="fpt-filter-section" role="tabpanel" id={`${tableId}-columns-panel`}
+        aria-labelledby={`${tableId}-columns-tab`} hidden={filterSection !== "columns"}>
+        <div className="fpt-filter-section-heading"><h3>Balance columns</h3>
+          <span>{accountColumns.length} of {allAccountColumns.length} visible</span>
+        </div>
+        <div className="fpt-column-view-mode"><span>{expanded ? "Individual account columns" : "Compact balance totals"}</span>
+          <button type="button" className="fpt-account-columns-toggle" disabled={loading || !allAccountColumns.length}
+            aria-controls={tableId} aria-expanded={expanded} onClick={toggleAccountColumns}>
+            {expanded ? "Collapse accounts" : "Expand accounts"}
+          </button>
+        </div>
+        <div className="fpt-column-groups">
           <fieldset className="fpt-column-currencies" disabled={loading || !allAccountColumns.length}>
-            <legend>Column currencies</legend>
+            <legend>Currency</legend>
             <div>{["USD", "PHP"].map((currency) => <label key={currency}>
               <input type="checkbox" checked={visibleAccountCurrencies[currency]} disabled={loading}
                 aria-label={`Show ${currency} balance columns`} aria-controls={tableId}
@@ -470,77 +541,42 @@ export default function FinancePlannerTable({
               <span>{currency}</span>
             </label>)}</div>
           </fieldset>
-          <label className="fpt-column-search"><span>Find an account</span>
-            <input type="search" aria-label="Find accounts in column picker" placeholder="Name, currency or account type"
-              value={columnSearch} disabled={loading} onChange={(event) => setColumnSearch(event.target.value)} />
-          </label>
-          <fieldset className="fpt-column-account-list" disabled={loading || !allAccountColumns.length}>
-            <legend className="fp-sr-only">Visible account balance columns</legend>
-            {matchingAccountColumns.map((account) => <label key={account.id}>
-              <input type="checkbox" checked={!hiddenAccountIds.includes(String(account.id)) &&
-                visibleAccountTypes[account.type || account.account_type] !== false && visibleAccountCurrencies[account.currency] !== false}
-                disabled={loading} aria-label={`Show ${accountName(account)} balance column`}
-                onChange={(event) => chooseAccountColumn(String(account.id), event.target.checked)} />
-              <span>{getPlannerAccountLabel(account, allAccountColumns)}<small>{account.currency}</small></span>
-            </label>)}
+          <fieldset className="fpt-column-types" disabled={loading || !allAccountColumns.length}>
+            <legend>Account type</legend>
+            <div>{ACCOUNT_COLUMN_TYPES.map(([type, label]) => <label key={type}>
+              <input type="checkbox" checked={visibleAccountTypes[type]} aria-controls={tableId}
+                onChange={(event) => changeAccountTypeVisibility(type, event.target.checked)}/><span>{label}</span>
+            </label>)}</div>
           </fieldset>
-          {!allAccountColumns.length && <p>No active accounts available.</p>}
-          {allAccountColumns.length > 0 && !matchingAccountColumns.length && <p role="status">No accounts match your search.</p>}
-          <button type="button" disabled={loading || !allAccountColumns.length} onClick={() => {
-            captureColumnAnchor(); setHiddenAccountIds([]); setVisibleAccountTypes(defaultAccountColumns());
-            setVisibleAccountCurrencies(defaultAccountCurrencies()); setColumnSearch(""); setAccountsExpanded(true);
-            saveColumnPreferences(defaultAccountColumns(), defaultAccountCurrencies());
-          }}>Show all accounts</button>
         </div>
-      </details>
-      {expanded && <button type="button" className="fpt-account-columns-toggle" disabled={loading || !allAccountColumns.length}
-        aria-controls={tableId} aria-expanded={expanded} onClick={toggleAccountColumns}>
-        {expanded ? "Collapse accounts" : "Expand accounts"}
-      </button>}
-    </div>
-    <div className="fpt-filter-panel" id={filterId} hidden={!filtersExpanded} role="group" aria-label="More transaction filters">
-      <div className="fpt-filter-fields">
-        <label><span>From date</span><input type="date" aria-label="Transactions from date" value={filters.fromDate}
-          min="1900-01-01" max={filters.throughDate || "2200-12-31"} disabled={loading}
-          aria-invalid={invalidDates || undefined} onChange={(event) => setFilter("fromDate", event.target.value)} /></label>
-        <label><span>Through date</span><input type="date" aria-label="Transactions through date" value={filters.throughDate}
-          min={filters.fromDate || "1900-01-01"} max="2200-12-31" disabled={loading}
-          aria-invalid={invalidDates || undefined} onChange={(event) => setFilter("throughDate", event.target.value)} /></label>
-        <label><span>Category</span><select aria-label="Filter by category" value={filters.category} disabled={loading}
-          onChange={(event) => setFilter("category", event.target.value)}>
-          <option value="all">All categories</option>
-          {PLAN_ROW_CATEGORIES.map((category) => <option key={category.key} value={category.key}>{category.label}</option>)}
-        </select></label>
-        <label><span>Currency</span><select aria-label="Filter by currency" value={filters.currency} disabled={loading}
-          onChange={(event) => setFilter("currency", event.target.value)}>
-          <option value="all">All currencies</option><option value="USD">USD</option><option value="PHP">PHP</option>
-        </select></label>
-        <label><span>Repeats</span><select aria-label="Filter by recurrence" value={filters.recurrence} disabled={loading}
-          onChange={(event) => setFilter("recurrence", event.target.value)}>
-          <option value="all">All transactions</option><option value="recurring">Repeating</option><option value="once">One-time</option>
-        </select></label>
-      </div>
-      {invalidDates && <p className="fpt-filter-error" role="alert">Through date must be on or after From date.</p>}
-      <p className="fpt-filter-hint">Filters apply within your timeline. Use the timeline dates to load a different period.</p>
-    </div>
-    <div className="fpt-results-toolbar">
-      <div className="fpt-filter-tabs" role="group" aria-label="Transaction status">
-        {[["all", "All"], ["upcoming", "Upcoming"], ["pending", "Pending"], ["recorded", "Recorded"], ["overdue", "Overdue"], ["done", "Done"], ["removed", "Removed"]].map(([value, label]) =>
-          <button key={value} type="button" aria-pressed={filters.status === value} disabled={loading} onClick={() => setFilter("status", value)}>{label}</button>)}
-      </div>
-      {filtered && <button type="button" className="fpt-clear-filters" disabled={loading} onClick={clear}>Clear filters</button>}
-      {filtered && <span className="fp-sr-only">{filterCount} active {filterCount === 1 ? "filter" : "filters"}</span>}
-    </div>
-    {expanded && <fieldset className="fpt-account-visibility" disabled={loading}>
-      <legend>Account columns</legend>
-      <div className="fpt-account-visibility-options">{ACCOUNT_COLUMN_TYPES.map(([type, label]) =>
-        <label key={type}><input type="checkbox" checked={visibleAccountTypes[type]} aria-controls={tableId}
-          onChange={(event) => changeAccountTypeVisibility(type, event.target.checked)}/><span>{label}</span></label>)}
-        <span className="fpt-account-visibility-note">Running totals include all accounts.</span>
-      </div>
-      {!accountColumns.length && <p role="status">All account columns are hidden. Choose an individual account or use Show all accounts.</p>}
-    </fieldset>}
-    {children}
+        <label className="fpt-filter-field"><span>Find an account</span>
+          <input type="search" aria-label="Find accounts in column picker" placeholder="Name, currency or account type"
+            value={columnSearch} disabled={loading} onChange={(event) => setColumnSearch(event.target.value)} />
+        </label>
+        <fieldset className="fpt-column-account-list" disabled={loading || !allAccountColumns.length}>
+          <legend>Accounts</legend>
+          {matchingAccountColumns.map((account) => <label key={account.id}>
+            <input type="checkbox" checked={!hiddenAccountIds.includes(String(account.id)) &&
+              visibleAccountTypes[account.type || account.account_type] !== false && visibleAccountCurrencies[account.currency] !== false}
+              disabled={loading} aria-label={`Show ${accountName(account)} balance column`}
+              onChange={(event) => chooseAccountColumn(String(account.id), event.target.checked)} />
+            <span>{getPlannerAccountLabel(account, allAccountColumns)}<small>{account.currency}</small></span>
+          </label>)}
+        </fieldset>
+        {!allAccountColumns.length && <p className="fpt-filter-hint">No active accounts available.</p>}
+        {allAccountColumns.length > 0 && !matchingAccountColumns.length && <p className="fpt-filter-hint" role="status">No accounts match your search.</p>}
+        {expanded && !accountColumns.length && <p className="fpt-filter-hint" role="status">All account columns are hidden. Choose an individual account or use Show all accounts.</p>}
+        <button type="button" className="fpt-column-reset" disabled={loading || !allAccountColumns.length} onClick={() => {
+          captureColumnAnchor(); setHiddenAccountIds([]); setVisibleAccountTypes(defaultAccountColumns());
+          setVisibleAccountCurrencies(defaultAccountCurrencies()); setColumnSearch(""); setAccountsExpanded(true);
+          saveColumnPreferences(defaultAccountColumns(), defaultAccountCurrencies());
+        }}>Show all accounts</button>
+        <p className="fpt-filter-hint">Running totals include all accounts.</p>
+      </section>
+      <section className="fpt-filter-section fpt-timeline-section" role="tabpanel" id={`${tableId}-timeline-panel`}
+        aria-labelledby={`${tableId}-timeline-tab`} hidden={filterSection !== "timeline"}>
+        {children}
+      </section>
     </FinancePlannerToolbar>
     {hasMovableRows && <p className="fpt-order-hint">{filtered
       ? "Clear filters to reorder transactions within the same date."

@@ -20,7 +20,7 @@ function ToolsIcon() {
 
 export default function FinancePlannerToolbar({
   children, filtersOpen = false, onToggleFilters, onCloseFilters, filterCount = 0,
-  onAddTransaction, busy = false,
+  onAddTransaction, busy = false, footer,
 }) {
   const [position, setPosition] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -79,7 +79,10 @@ export default function FinancePlannerToolbar({
     if (filtersOpen) {
       restoreFocusOnClose.current = true;
       setMenuOpen(false);
-      (panel.current?.querySelector("input:not(:disabled), select:not(:disabled)") || panel.current)?.focus({ preventScroll: true });
+      const visibleControl = (selector) => [...(panel.current?.querySelectorAll(selector) || [])]
+        .find((element) => element.getClientRects().length);
+      (visibleControl("input:not(:disabled), select:not(:disabled)") ||
+        visibleControl('[role="tab"][aria-selected="true"]') || panel.current)?.focus({ preventScroll: true });
     } else if (previousFiltersOpen.current && restoreFocusOnClose.current) focusLauncher();
     previousFiltersOpen.current = filtersOpen;
   }, [filtersOpen]);
@@ -203,12 +206,13 @@ export default function FinancePlannerToolbar({
     </div>
     <section className="fpt-tools-panel" ref={panel} id={filtersId} style={panelStyle} hidden={!filtersOpen}
       aria-label="Planner filters" tabIndex={-1}>
-      <header><div><strong>Planner filters</strong><small>Choose the activity you want to see.</small></div>
+      <header><div><strong>Planner filters</strong><small>Activity, columns and timeline.</small></div>
         <button type="button" aria-label="Close planner filters" onClick={() => closeTools()}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="m6 6 12 12M6 18 18 6"/></svg>
         </button>
       </header>
       <div className="fpt-tools-panel-body">{children}</div>
+      {footer && <div className="fpt-tools-panel-footer">{footer}</div>}
     </section>
   </div>;
 }

@@ -33,8 +33,9 @@ function harness(options = {}) {
   const visualViewport = Object.assign(new EventTarget(), { height: options.height || 800, offsetTop: 0 });
   const window = Object.assign(new EventTarget(), { innerWidth: options.width || 1200, innerHeight: options.height || 800, visualViewport });
   const calls = { add: 0, close: 0 };
-  const focusable = () => ({ focus() { document.activeElement = this; } });
+  const focusable = (visible = true) => ({ getClientRects: () => visible ? [{}] : [], focus() { document.activeElement = this; } });
   const search = focusable(), menuAdd = focusable(), menuFilters = focusable();
+  const hiddenSearch = focusable(false), activeTab = focusable();
   const props = {
     children: createElement("input", { type: "search", defaultValue: "Open AI" }), filtersOpen: false,
     onToggleFilters() { props.filtersOpen = !props.filtersOpen; },
@@ -76,7 +77,8 @@ function harness(options = {}) {
         const element = { ...focusable(), style: { setProperty() {} }, contains: (target) => [...domNodes.values()].includes(target),
           setPointerCapture() {}, hasPointerCapture: () => false,
           querySelector: (selector) => selector.startsWith("button") ? menuAdd : search,
-          querySelectorAll: () => [menuAdd, menuFilters],
+          querySelectorAll: (selector) => selector.startsWith("input") ? options.noVisibleFields ? [hiddenSearch] : [hiddenSearch, search]
+            : selector.startsWith('[role="tab"]') ? [activeTab] : [menuAdd, menuFilters],
         };
         domNodes.set(ref, element);
       }
@@ -92,7 +94,7 @@ function harness(options = {}) {
     return tree;
   }
   render(); render();
-  return { render, props, calls, window, document, visualViewport, search, menuAdd, menuFilters,
+  return { render, props, calls, window, document, visualViewport, search, hiddenSearch, activeTab, menuAdd, menuFilters,
     get tree() { return tree; },
     get launcher() { return classNode(tree, "fpt-tools-launcher"); },
     unmount() { slots.forEach((slot) => slot?.cleanup?.()); },
@@ -120,6 +122,16 @@ test("planner tools retain filter fields, open the filters, and return keyboard 
   assert.equal(classNode(app.tree, "fpt-tools-panel").props.hidden, true);
   assert.equal(app.document.activeElement, app.launcher.props.ref.current);
   app.unmount();
+});
+
+test("opening the panel skips hidden section fields and falls back to the selected tab when needed", () => {
+  const app = harness({ props: { filtersOpen: true } });
+  assert.equal(app.document.activeElement, app.search);
+  assert.notEqual(app.document.activeElement, app.hiddenSearch);
+  app.unmount();
+  const tabsOnly = harness({ noVisibleFields: true, props: { filtersOpen: true } });
+  assert.equal(tabsOnly.document.activeElement, tabsOnly.activeTab);
+  tabsOnly.unmount();
 });
 
 test("dragging stays inside the viewport and does not open actions on release", () => {
