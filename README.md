@@ -199,8 +199,12 @@ additional schedule and savings-target columns.
   or type, and choose individual accounts. This section also has separate
   **Checking**, **Savings**, and **Credit cards** controls. Currency and type choices
   are saved in this browser; running totals and transaction rows stay the same.
+  Under **Totals**, turn **Running balance** off to remove that column and reclaim
+  its width. This preference is saved in this browser and works in both compact
+  and expanded views, including full screen.
   Selecting an individual account restores its currency and type if hidden;
-  **Show all accounts** restores every column and clears the account search.
+  **Show all accounts** restores every account column and clears the account search;
+  it keeps your Running balance preference.
   Expanded columns place **Running balance** at the far right. USD account groups
   use light blue shading and PHP groups light green. Readable account labels use
   **(US)** or **(PH)**; masked digits appear only when needed to distinguish accounts
@@ -214,8 +218,12 @@ additional schedule and savings-target columns.
   Its floating panel has **Transactions**, **Columns**, and **Timeline** tabs,
   and stays available in full screen. A fixed footer shows the matching transaction
   count and a **Done** button. Switching tabs or closing the panel preserves your choices.
-  Search by transaction name, category, merchant, or account, or choose a specific
-  transaction account (including either side of a transfer). **Transactions** groups
+  Search by transaction name, category, merchant, or account. Under **Transactions →
+  Accounts**, select multiple accounts to show activity involving any of them,
+  including either side of a transfer. Transfers appear once even when both
+  accounts are selected. Add **Unassigned accounts** to include activity without an
+  account, or choose **All accounts** to clear the account restriction. The account
+  search narrows the available choices without changing your selections. **Transactions** groups
   status, inclusive dates, category, currency, and repeating or one-time activity within the
   loaded timeline. Use **Timeline** to load a different date range, or **Clear filters** to
   reset rows while keeping account column choices. Calculated balances stay intact.

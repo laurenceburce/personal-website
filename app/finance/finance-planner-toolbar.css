@@ -55,6 +55,7 @@
 .fp-app .fpt-floating-tools .fpt-column-groups legend { margin-bottom: 8px; padding: 0; color: #475569; font-size: 13px; font-weight: 600; }
 .fp-app .fpt-floating-tools .fpt-column-groups fieldset > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .fp-app .fpt-floating-tools .fpt-column-groups .fpt-column-currencies > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fp-app .fpt-floating-tools .fpt-column-groups .fpt-column-totals > div { grid-template-columns: minmax(0, 1fr); }
 .fp-app .fpt-floating-tools .fpt-column-groups label { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; margin: 0; padding: 9px 10px; border: 1px solid #d8e1eb; border-radius: 9px; background: #fff; color: #475569; font-size: 13px; line-height: 1.4; cursor: pointer; }
 .fp-app .fpt-floating-tools .fpt-column-groups label:has(input:checked) { border-color: #bfdcca; color: #126b4b; background: #eff8f3; }
 .fp-app .fpt-floating-tools .fpt-column-groups input,
@@ -68,6 +69,15 @@
 .fp-app .fpt-floating-tools .fpt-column-account-list small { display: block; margin-top: 2px; color: #64748b; font-size: 12px; }
 .fp-app .fpt-floating-tools .fpt-column-reset { min-height: 40px; padding: 8px 12px; border: 1px solid #d8e1eb; border-radius: 9px; background: #fff; color: #475569; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .fp-app .fpt-floating-tools .fpt-column-reset:hover { color: #126b4b; background: #f0f6f3; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-picker { min-width: 0; border: 1px solid #d8e1eb; border-radius: 9px; background: #fff; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-picker > summary { min-height: 44px; padding: 10px 12px; box-sizing: border-box; color: #334155; font-size: 14px; cursor: pointer; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-picker > summary:focus-visible { outline: 2px solid #64a88a; outline-offset: 3px; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-options { padding: 14px; border-top: 1px solid #e9eef3; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-options fieldset { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-options fieldset > label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 0; color: #475569; font-size: 13px; cursor: pointer; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-options input[type="checkbox"] { flex-shrink: 0; width: 17px; height: 17px; margin: 0; accent-color: #167653; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-options fieldset > label > span { min-width: 0; overflow-wrap: anywhere; }
+.fp-app .fpt-floating-tools .fpt-transaction-account-options small { display: block; margin-top: 2px; color: #64748b; font-size: 12px; }
 
 .fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-range { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
 .fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-range-heading { display: flex; flex-direction: column; align-items: stretch; gap: 18px; margin-bottom: 20px; }

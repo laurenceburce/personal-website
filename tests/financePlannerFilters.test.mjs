@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_PLANNER_FILTERS, filterPlannerTransactions, getPlannerFilterCount,
-  getPlannerRowAccountIds, getPlannerRowAccountNames, plannerRowIsRecurring } from "../app/lib/financePlannerFilters.mjs";
+  getPlannerRowAccountIds, getPlannerRowAccountNames, getPlannerAccountFilterSelection, plannerRowIsRecurring } from "../app/lib/financePlannerFilters.mjs";
 
 const today = "2026-12-01";
 const accounts = [{ id: 1, name: "Daily checking", mask: "1234", currency: "USD" },
@@ -20,6 +20,75 @@ test("default filters preserve original rows, chronology, and balances", () => {
   assert.equal(result[1], rows[1]);
   assert.deepEqual(rows, original);
   assert.equal(result[0].projectedBalanceUsd, 975);
+});
+
+test("account selections normalize legacy values, duplicates and empty selections without mutating input", () => {
+  const selected = ["002", 1, "2", " unassigned ", "unassigned", true, null, {}, [3], -1, 0,
+    "", " ", "invalid", "1e2", Number.MAX_SAFE_INTEGER + 1];
+  const before = structuredClone(selected);
+  assert.deepEqual(getPlannerAccountFilterSelection(selected), ["2", "1", "unassigned"]);
+  assert.deepEqual(selected, before);
+  assert.deepEqual(getPlannerAccountFilterSelection("01"), ["1"]);
+  assert.deepEqual(getPlannerAccountFilterSelection(2), ["2"]);
+  assert.deepEqual(getPlannerAccountFilterSelection("unassigned"), ["unassigned"]);
+  for (const empty of [undefined, null, "all", [], ["2", "all", "unassigned"], "", false, {}, ["invalid", null]]) {
+    assert.deepEqual(getPlannerAccountFilterSelection(empty), []);
+    assert.equal(getPlannerFilterCount({ account: empty }), 0);
+  }
+  assert.equal(getPlannerFilterCount({ account: ["1", 2, "2", "unassigned"] }), 1);
+  assert.equal(getPlannerFilterCount({ account: ["1", "2"], status: "pending", currency: "USD" }), 3);
+});
+
+test("multiple accounts match any involved account once across transfers, conversions and grouped or pending records", () => {
+  const rows = [
+    row({ id: "checking" }),
+    row({ id: "savings", accountId: 2, currency: "PHP", usd: 0, php: -25 }),
+    row({ id: "card", accountId: 3 }),
+    row({ id: "transfer", source: "manual", kind: "transfer", accountId: null, fromAccountId: 1, toAccountId: 2 }),
+    row({ id: "conversion", source: "manual", kind: "conversion", accountId: null, fromAccountId: 2,
+      toAccountId: 3, currency: "PHP", usd: 10, php: -630 }),
+    row({ id: "pending", accountId: null, bankPending: true,
+      pendingTransactions: [{ accountId: 3, amount: 25, currency: "USD", merchant: "Shop" }] }),
+    row({ id: "grouped", source: "transaction", accountId: null, recordedTransactions: [{ accountId: 4 }, { accountId: 2 }] }),
+    row({ id: "unassigned", source: "transaction", accountId: null, accountBalanceSnapshot: [{ accountId: 2, balance: 500 }] }),
+  ];
+  const before = structuredClone(rows);
+  const result = filter(rows, { account: ["2", "3", "2"] });
+  assert.deepEqual(result.map((item) => item.id), ["savings", "card", "transfer", "conversion", "pending", "grouped"]);
+  assert.equal(new Set(result).size, result.length);
+  assert.equal(result[2], rows[3], "rows keep their existing computed balances and identity");
+  assert.equal(result[2].projectedBalanceUsd, 975);
+  assert.deepEqual(filter(rows, { account: [] }), rows);
+  assert.deepEqual(filter(rows, { account: ["2", "all"] }), rows);
+  assert.deepEqual(filter(rows, { account: "2" }), filter(rows, { account: ["2"] }));
+  assert.deepEqual(rows, before);
+});
+
+test("multiple accounts can include unassigned or unavailable identities without using balance snapshot accounts", () => {
+  const opening = { id: "opening", isOpeningBalance: true, date: today };
+  const assigned = row();
+  const unknown = row({ id: "unknown", accountId: 99 });
+  const unassigned = row({ id: "unassigned", source: "transaction", accountId: null,
+    accountBalanceSnapshot: [{ accountId: 1, balance: 1000 }, { accountId: 99, balance: 500 }] });
+  const rows = [opening, assigned, unknown, unassigned];
+  assert.deepEqual(filter(rows, { account: ["99", "unassigned"] }), [unknown, unassigned]);
+  assert.deepEqual(filter(rows, { account: ["1", "2"] }), [assigned]);
+  assert.deepEqual(filter(rows, { account: ["unassigned"] }), [unassigned]);
+  assert.deepEqual(filter(rows, { account: [] }), rows, "an empty selection restores the opening row too");
+});
+
+test("multiple accounts combine with search, dates, status and currency using pending and conversion evidence", () => {
+  const pending = row({ id: "pending", accountId: null, bankPending: true, description: "Card authorization",
+    pendingTransactions: [{ accountId: 3, amount: 25, currency: "USD", merchant: "Shop" }] });
+  const conversion = row({ id: "conversion", source: "manual", kind: "conversion", accountId: null,
+    fromAccountId: 1, toAccountId: 2, description: "Transfer to peso savings", usd: -10, php: 630 });
+  const rows = [row({ id: "first" }), row({ id: "other", accountId: 2, currency: "PHP", usd: 0, php: -25 }),
+    row({ id: "after", date: "2026-12-04" }), pending, conversion];
+  assert.deepEqual(filter(rows, { account: ["2", "3"], status: "pending", currency: "USD", search: "shop",
+    fromDate: today, throughDate: "2026-12-02" }), [pending]);
+  assert.deepEqual(filter(rows, { account: ["1", "2"], category: "bill", currency: "USD", search: "internet",
+    fromDate: today, throughDate: "2026-12-02" }), [rows[0]]);
+  assert.deepEqual(filter(rows, { account: ["2", "3"], currency: "PHP", search: "transfer" }), [conversion]);
 });
 
 test("account IDs cover both transfer legs, grouped receipts, and movements without matching balance snapshots", () => {

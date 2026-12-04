@@ -34,6 +34,7 @@
 .fp-app .fpt-table-wrap::-webkit-scrollbar-thumb { border: 2px solid #f3f6f3; border-radius: 8px; background: #a5b7ac; }
 .fp-app .fpt-table-wrap:focus-visible { outline: 2px solid #527fae; outline-offset: 3px; }
 .fp-app .fpt-table { width: 100%; min-width: 900px; table-layout: fixed; border-collapse: separate; border-spacing: 0; color: #344a3d; font-size: 13px; }
+.fp-app .fpt-running-hidden:not(.fpt-accounts-expanded) .fpt-table { min-width: 470px; }
 .fp-app .fpt-table th, .fp-app .fpt-table td { padding: 10px 12px; border-right: 1px solid #e5ebe7; border-bottom: 1px solid #e4ebe6; vertical-align: middle; overflow-wrap: anywhere; }
 .fp-app .fpt-table th:last-child, .fp-app .fpt-table td:last-child { border-right: 0; }
 .fp-app .fpt-table thead { position: sticky; top: 0; z-index: 4; }

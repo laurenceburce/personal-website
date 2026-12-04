@@ -8,6 +8,20 @@ export const DEFAULT_PLANNER_FILTERS = Object.freeze({
 
 const accountId = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0
   ? String(Number(value)) : null;
+
+/** An empty selection means all accounts, including legacy single-account filters. */
+export function getPlannerAccountFilterSelection(value) {
+  const values = Array.isArray(value) ? value : [value];
+  if (values.some((item) => typeof item === "string" && item.trim() === "all")) return [];
+  return [...new Set(values.map((item) => {
+    if (typeof item === "string") {
+      item = item.trim();
+      if (item === "unassigned") return item;
+      if (!/^\d+$/.test(item)) return null;
+    } else if (typeof item !== "number") return null;
+    return accountId(item);
+  }).filter(Boolean))];
+}
 const accountRecorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts ||
   ["plan", "transaction"].includes(row.completionSource) ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
@@ -121,6 +135,7 @@ function rowHasCurrency(row, currency) {
 export function filterPlannerTransactions(rows = [], filters = {}, { accounts = [], plan = {}, today = localDate() } = {}) {
   const selected = { ...DEFAULT_PLANNER_FILTERS, ...filters };
   const query = String(selected.search || "").trim().toLowerCase();
+  const selectedAccounts = new Set(getPlannerAccountFilterSelection(selected.account));
   const filtered = getPlannerFilterCount(selected) > 0;
   return rows.filter((row) => {
     // Starting balances describe the unfiltered timeline, never a transaction.
@@ -139,9 +154,9 @@ export function filterPlannerTransactions(rows = [], filters = {}, { accounts = 
     if (selected.currency !== "all" && !rowHasCurrency(row, selected.currency)) return false;
     if ((selected.recurrence === "recurring" && !plannerRowIsRecurring(row)) ||
       (selected.recurrence === "once" && plannerRowIsRecurring(row))) return false;
-    if (selected.account !== "all") {
+    if (selectedAccounts.size) {
       const ids = getPlannerRowAccountIds(row, plan, accounts);
-      if (selected.account === "unassigned" ? ids.length > 0 : !ids.includes(accountId(selected.account))) return false;
+      if (!ids.some((id) => selectedAccounts.has(id)) && !(ids.length === 0 && selectedAccounts.has("unassigned"))) return false;
     }
     if (!query) return true;
     return [row.description, getPlannerTransactionLabel(row, accounts), row.merchant, row.originalDescription, row.category, getPlanRowCategory(row).label,
@@ -156,5 +171,6 @@ export function getPlannerFilterCount(filters = {}) {
   const selected = { ...DEFAULT_PLANNER_FILTERS, ...filters };
   return Number(Boolean(String(selected.search || "").trim())) +
     Number(Boolean(selected.fromDate || selected.throughDate)) +
-    ["status", "account", "category", "currency", "recurrence"].filter((key) => selected[key] !== "all").length;
+    Number(getPlannerAccountFilterSelection(selected.account).length > 0) +
+    ["status", "category", "currency", "recurrence"].filter((key) => selected[key] !== "all").length;
 }

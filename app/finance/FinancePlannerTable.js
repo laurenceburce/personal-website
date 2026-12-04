@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatDate, localDate, money, roundMoney } from "../lib/financePlanner.mjs";
 import { getPlanRowCategory, getPlannerAccountLabel, getPlannerTransactionLabel, PLAN_ROW_CATEGORIES } from "../lib/financePlanPresentation.mjs";
-import { DEFAULT_PLANNER_FILTERS, filterPlannerTransactions, getPlannerFilterCount, getPlannerRowAccountIds } from "../lib/financePlannerFilters.mjs";
+import { DEFAULT_PLANNER_FILTERS, filterPlannerTransactions, getPlannerFilterCount, getPlannerRowAccountIds, getPlannerAccountFilterSelection } from "../lib/financePlannerFilters.mjs";
 import { SourceLabel } from "./FinancePlanLedger";
 import usePlannerFullscreen from "./usePlannerFullscreen";
 import usePlannerZoom, { MIN_PLANNER_ZOOM, MAX_PLANNER_ZOOM } from "./usePlannerZoom";
@@ -241,7 +241,9 @@ export default function FinancePlannerTable({
   const [accountsExpanded, setAccountsExpanded] = useState(false);
   const [visibleAccountTypes, setVisibleAccountTypes] = useState(defaultAccountColumns);
   const [visibleAccountCurrencies, setVisibleAccountCurrencies] = useState(defaultAccountCurrencies);
+  const [showRunningBalance, setShowRunningBalance] = useState(true);
   const [columnSearch, setColumnSearch] = useState("");
+  const [accountFilterSearch, setAccountFilterSearch] = useState("");
   const [hiddenAccountIds, setHiddenAccountIds] = useState([]);
   const [jumpRequest, setJumpRequest] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -271,10 +273,15 @@ export default function FinancePlannerTable({
   const filterAccounts = accounts.filter((account, index) =>
     (allAccountColumns.includes(account) || involvedIds.has(String(account.id))) &&
     accounts.findIndex((item) => String(item.id) === String(account.id)) === index);
-  const unknownAccountIds = [...involvedIds].filter((id) => !filterAccounts.some((account) => String(account.id) === id));
+  const selectedAccountFilters = getPlannerAccountFilterSelection(filters.account);
+  const unknownAccountIds = [...new Set([...involvedIds, ...selectedAccountFilters])].filter((id) => id !== "unassigned" &&
+    !filterAccounts.some((account) => String(account.id) === id));
+  const matchingFilterAccounts = filterAccounts.filter((account) =>
+    `${accountName(account)} ${getPlannerAccountLabel(account, accounts)} ${account.currency}`.toLowerCase().includes(accountFilterSearch.trim().toLowerCase()));
+  const matchingUnknownAccounts = unknownAccountIds.filter((id) => `account #${id}`.includes(accountFilterSearch.trim().toLowerCase()));
   const expanded = accountsExpanded && allAccountColumns.length > 0;
   const hasAccountColumns = expanded && accountColumns.length > 0;
-  const columnLayout = expanded ? accountColumns.map((account) => account.id).join(":") : "compact";
+  const columnLayout = `${expanded ? accountColumns.map((account) => account.id).join(":") : "compact"}:${showRunningBalance}`;
   const rowOrderKey = JSON.stringify(plan.rowOrder || []);
   const sameDayRows = new Map();
   for (const row of rows) if (!row.isOpeningBalance) {
@@ -304,7 +311,12 @@ export default function FinancePlannerTable({
   const transactionCount = visible.filter((row) => !row.isOpeningBalance).length;
   const totalTransactionCount = rows.filter((row) => !row.isOpeningBalance).length;
   const setFilter = (key, value) => setFilters((current) => ({ ...current, [key]: value }));
-  const clear = () => setFilters(DEFAULT_PLANNER_FILTERS);
+  const clear = () => { setFilters(DEFAULT_PLANNER_FILTERS); setAccountFilterSearch(""); };
+  const selectTransactionAccount = (id, checked) => setFilters((current) => {
+    const selected = getPlannerAccountFilterSelection(current.account);
+    const next = checked ? [...new Set([...selected, id])] : selected.filter((value) => value !== id);
+    return { ...current, account: next.length ? next : "all" };
+  });
   useEffect(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(ACCOUNT_COLUMN_STORAGE_KEY));
@@ -313,6 +325,7 @@ export default function FinancePlannerTable({
         [type, typeof saved[type] === "boolean" ? saved[type] : true])));
       setVisibleAccountCurrencies(Object.fromEntries(["USD", "PHP"].map((currency) =>
         [currency, typeof saved.currencies?.[currency] === "boolean" ? saved.currencies[currency] : true])));
+      setShowRunningBalance(typeof saved.runningBalance === "boolean" ? saved.runningBalance : true);
     } catch { /* Storage is optional; every account type remains visible by default. */ }
   }, []);
   useEffect(() => {
@@ -354,8 +367,8 @@ export default function FinancePlannerTable({
     captureColumnAnchor();
     setAccountsExpanded((value) => !value);
   };
-  const saveColumnPreferences = (types, currencies) => {
-    try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify({ ...types, currencies })); }
+  const saveColumnPreferences = (types, currencies, runningBalance = showRunningBalance) => {
+    try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify({ ...types, currencies, runningBalance })); }
     catch { /* Keep column controls usable when browser storage is unavailable. */ }
   };
   const changeAccountTypeVisibility = (type, checked) => {
@@ -371,6 +384,11 @@ export default function FinancePlannerTable({
     setVisibleAccountCurrencies(next);
     setAccountsExpanded(true);
     saveColumnPreferences(visibleAccountTypes, next);
+  };
+  const changeRunningBalanceVisibility = (checked) => {
+    captureColumnAnchor();
+    setShowRunningBalance(checked);
+    saveColumnPreferences(visibleAccountTypes, visibleAccountCurrencies, checked);
   };
   const chooseAccountColumn = (id, checked) => {
     captureColumnAnchor();
@@ -392,9 +410,9 @@ export default function FinancePlannerTable({
     setFilterSection(id);
     event?.currentTarget?.closest?.(".fpt-tools-panel-body")?.scrollTo({ top: 0, behavior: "instant" });
   };
-  const tableStyle = expanded ? { width: `${760 + accountColumns.length * 140}px`, minWidth: "100%" } : {};
+  const tableStyle = expanded ? { width: `${470 + (showRunningBalance ? 290 : 0) + accountColumns.length * 140}px`, minWidth: "100%" } : {};
   if (fullscreen) tableStyle.zoom = zoom / 100;
-  return <section className={`fpt-planner-table${expanded ? " fpt-accounts-expanded" : ""}${fullscreen ? " fpt-fullscreen" : ""}`}
+  return <section className={`fpt-planner-table${expanded ? " fpt-accounts-expanded" : ""}${showRunningBalance ? "" : " fpt-running-hidden"}${fullscreen ? " fpt-fullscreen" : ""}`}
     ref={panelRef} role={fullscreen ? "dialog" : undefined} aria-modal={fullscreen || undefined}
     aria-label={fullscreen ? "Live planner full screen" : "Planner transactions"} aria-busy={loading} onKeyDown={onKeyDown}>
     {fullscreen && <header className="fpt-fullscreen-header">
@@ -470,19 +488,38 @@ export default function FinancePlannerTable({
                 onChange={(event) => setFilter("search", event.target.value)} />
             </div>
           </label>
-          <label className="fpt-filter-field fpt-filter-wide"><span>Account</span>
-            <select aria-label="Filter transactions by account" value={filters.account} disabled={loading}
-              onChange={(event) => setFilter("account", event.target.value)}>
-              <option value="all">All transaction accounts</option>
-              <option value="unassigned">Unassigned accounts</option>
-              {filterAccounts.map((account) => <option key={account.id} value={String(account.id)}>
-                {accountName(account)} · {account.currency}
-              </option>)}
-              {unknownAccountIds.map((id) => <option key={id} value={id}>Account #{id}</option>)}
-              {!["all", "unassigned"].includes(filters.account) && !filterAccounts.some((account) => String(account.id) === filters.account) &&
-                !unknownAccountIds.includes(filters.account) && <option value={filters.account}>Selected account (unavailable)</option>}
-            </select>
-          </label>
+          <div className="fpt-filter-field fpt-filter-wide"><span>Accounts</span>
+            <details className="fpt-transaction-account-picker">
+              <summary>{!selectedAccountFilters.length ? "All accounts" : selectedAccountFilters.length === 1 && selectedAccountFilters[0] === "unassigned"
+                ? "Unassigned accounts" : `${selectedAccountFilters.length} ${selectedAccountFilters.length === 1 ? "account" : "accounts"} selected`}</summary>
+              <div className="fpt-transaction-account-options">
+                <label className="fpt-filter-field"><span>Find an account</span>
+                  <input type="search" aria-label="Find transaction accounts" placeholder="Name or currency" value={accountFilterSearch} disabled={loading}
+                    onChange={(event) => setAccountFilterSearch(event.target.value)} />
+                </label>
+                <fieldset role="group" aria-label="Filter transactions by accounts" disabled={loading}>
+                  <legend className="fp-sr-only">Transaction accounts</legend>
+                  <label><input type="checkbox" aria-label="All transaction accounts" checked={!selectedAccountFilters.length} disabled={loading}
+                    onChange={() => setFilter("account", "all")} /><span>All accounts</span></label>
+                  <label><input type="checkbox" aria-label="Unassigned transaction accounts" checked={selectedAccountFilters.includes("unassigned")} disabled={loading}
+                    onChange={(event) => selectTransactionAccount("unassigned", event.target.checked)} /><span>Unassigned accounts</span></label>
+                  {matchingFilterAccounts.map((account) => <label key={account.id}>
+                    <input type="checkbox" aria-label={`Include transactions for ${accountName(account)}`} disabled={loading}
+                      checked={selectedAccountFilters.includes(String(account.id))}
+                      onChange={(event) => selectTransactionAccount(String(account.id), event.target.checked)} />
+                    <span>{getPlannerAccountLabel(account, accounts)}<small>{account.currency}</small></span>
+                  </label>)}
+                  {matchingUnknownAccounts.map((id) => <label key={id}>
+                    <input type="checkbox" aria-label={`Include transactions for account #${id}`} disabled={loading}
+                      checked={selectedAccountFilters.includes(id)} onChange={(event) => selectTransactionAccount(id, event.target.checked)} />
+                    <span>Account #{id}</span>
+                  </label>)}
+                </fieldset>
+                {!matchingFilterAccounts.length && !matchingUnknownAccounts.length && <p className="fpt-filter-hint" role="status">No accounts match your search.</p>}
+                <p className="fpt-filter-hint">Shows activity involving any selected account.</p>
+              </div>
+            </details>
+          </div>
           <label className="fpt-filter-field"><span>Status</span>
             <select aria-label="Filter by status" value={filters.status} disabled={loading}
               onChange={(event) => setFilter("status", event.target.value)}>
@@ -528,13 +565,21 @@ export default function FinancePlannerTable({
         <div className="fpt-filter-section-heading"><h3>Balance columns</h3>
           <span>{accountColumns.length} of {allAccountColumns.length} visible</span>
         </div>
-        <div className="fpt-column-view-mode"><span>{expanded ? "Individual account columns" : "Compact balance totals"}</span>
+        <div className="fpt-column-view-mode"><span>{expanded ? "Individual account columns" : showRunningBalance ? "Compact balance totals" : "Transaction columns"}</span>
           <button type="button" className="fpt-account-columns-toggle" disabled={loading || !allAccountColumns.length}
             aria-controls={tableId} aria-expanded={expanded} onClick={toggleAccountColumns}>
             {expanded ? "Collapse accounts" : "Expand accounts"}
           </button>
         </div>
         <div className="fpt-column-groups">
+          <fieldset className="fpt-column-totals" disabled={loading}>
+            <legend>Totals</legend>
+            <div><label>
+              <input type="checkbox" aria-label="Show running balance column" checked={showRunningBalance} disabled={loading}
+                aria-controls={tableId} onChange={(event) => changeRunningBalanceVisibility(event.target.checked)} />
+              <span>Running balance</span>
+            </label></div>
+          </fieldset>
           <fieldset className="fpt-column-currencies" disabled={loading || !allAccountColumns.length}>
             <legend>Currency</legend>
             <div>{["USD", "PHP"].map((currency) => <label key={currency}>
@@ -590,24 +635,24 @@ export default function FinancePlannerTable({
     </div> : <div className="fpt-table-wrap" id={tableId} ref={scrollerRef} role="region"
       aria-label="Scrollable transaction table" aria-describedby={`${tableId}-hint`} tabIndex={0}>
       <table className="fpt-table" style={expanded || fullscreen ? tableStyle : undefined}>
-        <caption className="fp-sr-only">Opening balances and recorded and planned transactions in date order. Expanded account columns are grouped by currency before Running balance at the far right. Running balances show account funds and credit cards side by side in USD and PHP.</caption>
-        <colgroup><col style={{ width: expanded ? "64px" : "7%" }}/><col style={{ width: expanded ? "230px" : "27%" }}/>
-          <col style={{ width: expanded ? "88px" : "10%" }}/><col style={{ width: expanded ? "88px" : "10%" }}/></colgroup>
+        <caption className="fp-sr-only">Opening balances and recorded and planned transactions in date order. Expanded account columns are grouped by currency.{showRunningBalance && " Running balance at the far right shows account funds and credit cards side by side in USD and PHP."}</caption>
+        <colgroup><col style={{ width: expanded ? "64px" : showRunningBalance ? "7%" : "13%" }}/><col style={{ width: expanded ? "230px" : showRunningBalance ? "27%" : "50%" }}/>
+          <col style={{ width: expanded ? "88px" : showRunningBalance ? "10%" : "18.5%" }}/><col style={{ width: expanded ? "88px" : showRunningBalance ? "10%" : "18.5%" }}/></colgroup>
         {expanded && accountGroups.map((group) => <colgroup key={group.currency}>
           {group.accounts.map((account) => <col key={account.id} style={{ width: "140px" }}/>)}</colgroup>)}
-        <colgroup><col style={{ width: expanded ? "290px" : "46%" }}/></colgroup>
+        {showRunningBalance && <colgroup><col style={{ width: expanded ? "290px" : "46%" }}/></colgroup>}
         <thead><tr><th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>Date</th>
           <th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>Description</th>
           <th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>USD</th><th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>PHP</th>
           {expanded && accountGroups.map((group) => <th key={group.currency} scope="colgroup"
             className="fpt-currency-heading" colSpan={group.accounts.length} data-currency={group.currency}>{group.currency} accounts</th>)}
-          <th scope="col" rowSpan={hasAccountColumns ? 2 : undefined} className="fpt-projection-heading"><span>Running balance</span>
+          {showRunningBalance && <th scope="col" rowSpan={hasAccountColumns ? 2 : undefined} className="fpt-projection-heading"><span>Running balance</span>
             <button type="button" className="fpt-balance-expand" disabled={loading || !allAccountColumns.length}
               aria-controls={tableId} aria-expanded={expanded} onClick={toggleAccountColumns}>
               {expanded ? "Collapse accounts" : "Expand accounts"}
             </button>
             <div className="fpt-balance-sections"><span>Account funds</span><span title="Positive balances are owed; negative balances are credit. Loans are shown in individual account columns.">Credit cards</span></div>
-          </th>
+          </th>}
         </tr>{hasAccountColumns && <tr>{accountColumns.map((account, index) => <th key={account.id} scope="col" className="fpt-account-balance-heading" data-account-id={account.id}
           data-currency={account.currency} data-group-start={index === 0 || accountColumns[index - 1].currency !== account.currency || undefined}>
           <strong>{getPlannerAccountLabel(account, allAccountColumns)}</strong><small className="fp-sr-only">{({ checking: "Checking", savings: "Savings", credit: "Credit card", loan: "Loan", cash: "Cash" })[account.type || account.account_type] || "Account"}</small>
@@ -697,19 +742,20 @@ export default function FinancePlannerTable({
             {expanded && accountColumns.map((account, index) => <AccountCell key={account.id} row={row} account={account}
               groupStart={index === 0 || accountColumns[index - 1].currency !== account.currency}
               accounts={accounts} plan={plan} today={today}/>)}
-            <td className="fpt-projection" data-label="Running balance" title={row.accountBalanceSnapshotNote}><div className="fpt-running-sections"><div>{!hasRowBalances && inCurrentBalance ? <small className="fpt-balance-note">Included in current balance</small>
+            {showRunningBalance && <td className="fpt-projection" data-label="Running balance" title={row.accountBalanceSnapshotNote}><div className="fpt-running-sections"><div>{!hasRowBalances && inCurrentBalance ? <small className="fpt-balance-note">Included in current balance</small>
                 : !hasRowBalances && (row.bankPending || row.bankPendingRemoved) ? <small className="fpt-balance-note">{row.bankPending ? "Pending bank confirmation" : "Review removed pending charge"}</small>
                 : !hasRowBalances && plan.continuous && row.date < today ? <small className="fpt-balance-note">{done ? "Marked done · no account record" : "Past due · review payment"}</small>
                   : <RunningTotals label="Account funds" values={[["USD", Object.hasOwn(row, "projectedBalanceUsd") ? row.projectedBalanceUsd : row.balanceUsd],
                     ["PHP", Object.hasOwn(row, "projectedBalancePhp") ? row.projectedBalancePhp : row.balancePhp]]}/>}
               </div><RunningTotals label="Credit cards" values={creditCardBalances(row, creditAccounts)} debt/></div>
-            </td>
+            </td>}
 
           </tr>;
         })}</tbody>
       </table>
     </div>}
-    <p className="fpt-footnote" id={`${tableId}-hint`}>{expanded
+    <p className="fpt-footnote" id={`${tableId}-hint`}>{!showRunningBalance
+      ? "Balance summaries remain available above the table. Manage visible columns under Filters → Columns." : expanded
       ? "USD accounts are blue and PHP accounts green. Running balances include earlier planned rows; current balances stay in the summary above. Hover a balance for its source. Unavailable history is an em dash."
       : "Running balances include earlier planned rows. Current balances remain above. Card totals show amounts owed; negative totals are credit. Expand accounts for individual balances."}</p>
     {visible.length > 0 && <details className="fpt-notes">
