@@ -679,6 +679,7 @@ export default function FinancePlannerTable({
           const currentRow = String(row.id) === currentId;
           const isToday = row.date === today;
           const done = recorded(row, today);
+          const awaitingBankMatch = row.awaitingBankSync && !row.bankPending && !row.bankPendingRemoved;
           const overdue = pastDue(row, today);
           const reviewPayment = !done && !overdue && row.source === "creditCardDue" && !row.estimated && row.missedPayment;
           return <tr key={row.id} ref={(node) => {
@@ -727,7 +728,9 @@ export default function FinancePlannerTable({
                     : reviewPayment ? <span className="fpt-status-pill fpt-status-review">Review</span>
                     : <span className="fpt-status-pill">Planned</span>}
               </div>
-              {accountContext && <small className="fpt-transaction-accounts">{accountContext}</small>}
+              {(accountContext || awaitingBankMatch) && <small className="fpt-transaction-accounts">{accountContext}
+                {awaitingBankMatch && <span className="fpt-bank-match-tag">Awaiting bank match</span>}
+              </small>}
               {row.bankPending && <small className="fpt-pending-evidence">
                 {[...new Set((row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean))].join(" · ") || "Bank charge"} · Pending at bank
               </small>}

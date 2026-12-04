@@ -64,6 +64,79 @@ test("an already-received linked salary restores prior-day history without chang
   assert.deepEqual(input, before);
 });
 
+test("completed linked reserve and savings transfers have historical snapshots and are not projected again", () => {
+  const date = "2026-11-18";
+  const nextPayday = "2026-12-02";
+  const reserveId = `reserve:USD:${date}`;
+  const savingsId = `allocation:savings:${date}`;
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-17", endDate: nextPayday,
+    includeIncome: false, includeTransactions: true, includeAllocations: true, includeAnnualReserve: true,
+    openingUsd: 0, openingPhp: 0, entries: [],
+    accountLinks: { availableUsdAccountId: 1, annualReserveUsdAccountId: 2, savingsUsdAccountId: 3 },
+    rowOverrides: [date, nextPayday].map((payday) => ({ rowId: `reserve:USD:${payday}`, date: payday,
+      description: "Set aside for annual bills", amount: 20 })),
+    completedRows: [reserveId, savingsId].map((rowId) => ({ rowId, completedAt: `${date}T12:00:00.000Z` })) };
+  const document = { salary: { amount: 0, currency: "USD", payFrequency: "biweekly", firstPayDate: date, accountId: 1 },
+    bills: [{ id: "annual", name: "Annual renewal", amount: 520, savedAmount: 100, currency: "USD", cadence: "annual",
+      dueMonths: [1], dueDay: 1, accountId: 1, sourceAccountId: 1, reserveAccountId: 2 }],
+    allocations: [{ id: "savings", name: "Savings", kind: "savings", amount: 30, currency: "USD", accountId: 3, sourceAccountId: 1 }],
+    plans: [plan] };
+  const accounts = [account(1, "checking", 1000), account(2, "savings", 120), account(3, "savings", 200)]
+    .map((row) => ({ ...row, isLinked: true }));
+  const rawAccounts = accounts.map((row) => ({ id: row.id, name: row.name, account_type: row.type, currency: row.currency,
+    opening_balance: 0, current_balance: row.nativeCurrentBalance, external_provider: "plaid", external_account_id: `linked-${row.id}` }));
+  const before = structuredClone({ document, accounts, rawAccounts });
+  const specs = financePlanPostingSpecs(document, rawAccounts, [], { today: date, rate: 58 });
+  assert.equal(specs.length, 4, "each marked Done transfer has one source and one destination receipt");
+  assert.deepEqual(specs.map((spec) => [spec.rowId, spec.accountId, spec.kind, spec.amount]), [
+    [reserveId, 1, "expense", 20], [reserveId, 2, "income", 20],
+    [savingsId, 1, "expense", 30], [savingsId, 3, "income", 30],
+  ]);
+  assert.ok(specs.every((spec) => spec.awaitingBankSync && !spec.manualPlannerSource && spec.planScheduledRowId === spec.rowId));
+  const prior = { id: 1, date: "2026-11-17", kind: "expense", amount: 10, currency: "USD", accountId: 1,
+    merchant: "Earlier purchase", provider: "plaid" };
+  const receipts = (stage) => specs.map((spec, index) => {
+    const adopted = stage === "settled" || (stage === "partial" && spec.kind === "expense");
+    return {
+    ...financePlanTransactionMetadata({ source_plan_id: spec.planId, source_plan_row_id: spec.rowId,
+      source_plan_leg: spec.leg, plan_generated: adopted ? 0 : 1, plan_provisional: adopted ? 0 : 1,
+      ...(adopted ? { external_provider: "plaid", external_transaction_id: `bank-${index}` } : {}),
+      plan_record_json: JSON.stringify(spec) }),
+    id: 2 + index, date: spec.date, accountId: spec.accountId, kind: spec.kind, amount: spec.amount,
+    currency: spec.currency, merchant: spec.description, category: spec.category, provider: adopted ? "plaid" : "",
+    };
+  });
+  const render = (transactions) => {
+    const nativeRows = buildPlanRows(plan, document, 58, { accounts, transactions, today: date });
+    const ordered = orderPlanRows(buildAccountPlan(plan, document, 58, { accounts, rows: nativeRows, today: date }).rows, plan);
+    return withLivePlannerAccountSnapshots({ accounts, rows: ordered, today: date, historyTransactions: transactions,
+      historyFrom: plan.startDate, historyThrough: date, historyComplete: true, includePlannedInRecordedSnapshots: true });
+  };
+  const balances = (row) => row.accountBalanceSnapshot.map((snapshot) => snapshot.balance);
+  for (const stage of ["provisional", "partial", "settled"]) {
+    const rows = render([prior, ...receipts(stage)]);
+    assert.deepEqual(balances(rows.find((row) => row.transactionId === prior.id)), [1050, 100, 170]);
+    const completed = rows.filter((row) => row.date === date);
+    assert.equal(completed.length, 2, "the transfer receipts are folded into one row per scheduled transfer");
+    const reserve = completed.find((row) => row.id === reserveId);
+    const savings = completed.find((row) => row.id === savingsId);
+    assert.equal(reserve.completed, true);
+    assert.equal(savings.completed, true);
+    assert.equal(Boolean(reserve.awaitingBankSync), stage !== "settled", "a remaining provisional credit still awaits a bank match");
+    assert.equal(Boolean(savings.awaitingBankSync), stage !== "settled", "a remaining provisional credit still awaits a bank match");
+    assert.deepEqual(balances(reserve), [1030, 120, 170]);
+    assert.deepEqual(balances(savings), [1000, 120, 200]);
+    const future = rows.filter((row) => row.date === nextPayday);
+    assert.deepEqual(future.map((row) => row.completed), [false, false]);
+    assert.deepEqual(balances(future.at(-1)), [950, 140, 230], "only the next payday's transfers affect the projection");
+    const analytics = getLivePlannerAnalytics({ accounts, rows, today: date,
+      range: { startDate: plan.startDate, endDate: plan.endDate } });
+    assert.equal(analytics.assets.USD.current, 1320);
+    assert.equal(analytics.assets.USD.projected, 1320, "internal transfers do not change total funds");
+  }
+  assert.deepEqual({ document, accounts, rawAccounts }, before, "bank balances and completed markers stay unchanged");
+});
+
 test("view range validation and computation dates preserve history without extending a historical query to today", () => {
   assert.deepEqual(getLivePlannerRange({ today }), { startDate: "2026-11-04", endDate: "2027-02-16" });
   assert.deepEqual(getLivePlannerComputationRange({ startDate: "2026-12-01", endDate: "2027-01-01" }, today), range);

@@ -69,6 +69,7 @@
 .fp-app .fpt-description-title { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .fp-app .fpt-description-title > strong { min-width: 0; color: #344d3d; font-weight: 600; line-height: 1.25; overflow-wrap: break-word; }
 .fp-app .fpt-transaction-accounts { display: block; margin-top: 2px; color: #52675b; font-size: 11px; line-height: 1.25; overflow-wrap: break-word; }
+.fp-app .fpt-bank-match-tag { display: inline-block; margin-left: 4px; padding: 1px 3px; border: 1px solid #dce6df; border-radius: 3px; background: #f1f6f2; color: #58745f; font-size: 10px; line-height: 1.25; }
 .fp-app .fpt-card-payment-details { margin-top: 2px; color: #52675b; font-size: 11px; line-height: 1.25; }
 .fp-app .fpt-card-payment-details small { display: block; font-size: inherit; }
 .fp-app .fpt-card-payment-details strong { color: #3f5949; font-weight: 600; }

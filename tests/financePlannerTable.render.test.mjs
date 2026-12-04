@@ -1031,6 +1031,27 @@ test("recorded history displays its per-account balances and retains financial d
 
 });
 
+test("completed transfers show balances and an awaiting bank match tag with account columns collapsed or expanded", () => {
+  const transfer = row({ id: "reserve:USD:2026-11-18", date: today, source: "reserve", description: "Annual bills",
+    completed: true, completionSource: "plan", recordedInAccounts: true, awaitingBankSync: true,
+    kind: "expense", amount: 25, currency: "USD", accountBalanceSnapshotKind: "recorded",
+    projectedBalanceUsd: 175, projectedBalancePhp: 2000 });
+  for (const renderTable of [render, renderExpanded]) {
+    const html = renderTable([transfer]);
+    const body = html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1];
+    const description = body.match(/<td class="fpt-transaction">([\s\S]*?)<\/td>/)?.[1];
+    assert.match(description, /fpt-bank-match-tag[^>]*>Awaiting bank match</);
+    assert.match(description, />Done</);
+    assert.deepEqual(runningValues(body, "Account funds"), { USD: "$175.00", PHP: "₱2,000.00" });
+    assert.doesNotMatch(body, /Marked done · no account record|Included in current balance/);
+  }
+  const matched = render([ { ...transfer, awaitingBankSync: false, completionSource: "transaction" } ]);
+  assert.doesNotMatch(matched, /fpt-bank-match-tag|Awaiting bank match/);
+  for (const pending of [{ bankPending: true }, { bankPendingRemoved: true }]) {
+    assert.doesNotMatch(render([{ ...transfer, ...pending }]), /fpt-bank-match-tag/);
+  }
+});
+
 test("explicit account IDs keep activity and receipts out of same-name accounts", () => {
   const duplicateAccounts = [
     { id: 1, name: "Checking", currency: "USD", type: "checking" },

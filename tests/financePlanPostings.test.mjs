@@ -1033,6 +1033,188 @@ test("generated salary, bills and savings post their native manual movements exa
   assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [3150, 300]);
 });
 
+const completedLinkedSavings = () => {
+  const document = livePlanner();
+  document.salary = { amount: 500, currency: "USD", accountId: 1, payFrequency: "biweekly", firstPayDate: today };
+  document.bills = [{ id: "annual", name: "Annual renewal", amount: 100, savedAmount: 0, currency: "USD", cadence: "annual",
+    dueMonths: [11], dueDay: 20, accountId: 1, sourceAccountId: 1, reserveAccountId: 2 }];
+  document.allocations = [{ id: "saving", name: "Savings", kind: "savings", amount: 199.87, currency: "USD", accountId: 3, sourceAccountId: 1 }];
+  Object.assign(document.plans[0], { includeAnnualReserve: true, includeAllocations: true,
+    completedRows: [`reserve:USD:${today}`, `allocation:saving:${today}`].map((rowId) => ({ rowId, completedAt: `${today}T12:00:00.000Z` })),
+    rowOverrides: [{ rowId: `reserve:USD:${today}`, date: today, description: "Set aside for annual bills", amount: 28.59 }] });
+  const accounts = [{ ...bank(1, 771.54), currency: "USD" }, { ...bank(2, 128.59), account_type: "savings", currency: "USD" },
+    { ...bank(3, 299.87), account_type: "savings", currency: "USD" }];
+  return { document, accounts };
+};
+
+test("marking linked annual funding and savings Done records both native transfer legs once", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  const original = structuredClone(accounts);
+  const store = ledger(accounts, document);
+  await store.refresh();
+  const first = store.rows();
+  assert.deepEqual(first.map((row) => [row.source_plan_row_id, row.account_id, row.kind, row.amount]), [
+    [`reserve:USD:${today}`, 1, "expense", 28.59], [`reserve:USD:${today}`, 2, "income", 28.59],
+    [`allocation:saving:${today}`, 1, "expense", 199.87], [`allocation:saving:${today}`, 3, "income", 199.87],
+  ]);
+  assert.ok(first.every((row) => row.plan_provisional === 1 && financePlanTransactionMetadata(row).awaitingBankSync &&
+    !financePlanTransactionMetadata(row).manualPlannerSource));
+  assert.ok(first.every((row) => financePlanTransactionMetadata(row).planScheduledRowId === row.source_plan_row_id));
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows(), first, "refresh keeps the same four receipts without replaying their movements");
+  assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [771.54, 128.59, 299.87]);
+  assert.deepEqual(accounts, original, "reported bank balances remain authoritative");
+});
+
+test("linked scheduled tasks require completion and cannot post a future or reset-covered occurrence", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  const plan = document.plans[0];
+  const completed = plan.completedRows;
+  plan.completedRows = [];
+  assert.deepEqual(financePlanPostingSpecs(document, accounts, [], { today }), []);
+  plan.completedRows = [{ rowId: "allocation:saving:2026-12-02", completedAt: `${today}T12:00:00.000Z` }];
+  assert.deepEqual(financePlanPostingSpecs(document, accounts, [], { today }), [], "a future Done marker is not today's receipt");
+  plan.completedRows = completed;
+  plan.restart = { ...plan.restart, date: today };
+  assert.deepEqual(financePlanPostingSpecs(document, accounts, [], { today }), [], "the known reset opening already includes that date");
+});
+
+test("marked linked savings receipts adopt each later bank leg once and reopening preserves bank facts", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  const store = ledger(accounts, document);
+  await store.refresh();
+  const provisional = store.rows();
+  const bankRows = provisional.map((row, index) => ({ id: 900 + index, transaction_date: row.transaction_date,
+    account_id: row.account_id, currency: row.currency, kind: row.kind, amount: row.amount, merchant: `Bank transfer ${index}`,
+    category: "Transfer", external_provider: "plaid", external_transaction_id: `posted-transfer-${index}` }));
+  bankRows.forEach(store.add);
+  await store.refresh(); await store.refresh();
+  const settled = store.rows();
+  assert.deepEqual(settled.map((row) => row.id), bankRows.map((row) => row.id), "all provisional legs were replaced, not added again");
+  assert.ok(settled.every((row) => !row.plan_generated && !row.plan_provisional && !financePlanTransactionMetadata(row).awaitingBankSync));
+  assert.ok(settled.every((row) => row.source_plan_row_id && financePlanTransactionMetadata(row).planScheduledRowId === row.source_plan_row_id));
+  for (const row of settled) {
+    const original = bankRows.find((item) => item.id === row.id);
+    for (const key of Object.keys(original)) assert.deepEqual(row[key], original[key], `bank field ${key} stays unchanged`);
+  }
+  document.plans[0].completedRows = [];
+  await store.refresh(); await store.refresh();
+  assert.equal(store.rows().length, 4);
+  assert.ok(store.rows().every((row) => row.external_provider === "plaid" && row.source_plan_id === null && !row.plan_provisional));
+  assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [771.54, 128.59, 299.87]);
+});
+
+test("a linked scheduled transfer retains stable legs when its bank debit arrives before its credit", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  document.plans[0].completedRows = document.plans[0].completedRows.filter((row) => row.rowId.startsWith("allocation:"));
+  const store = ledger(accounts, document);
+  await store.refresh();
+  const first = store.rows();
+  const bankRow = (row, id) => ({ id, transaction_date: row.transaction_date, account_id: row.account_id, currency: row.currency,
+    kind: row.kind, amount: row.amount, merchant: "Savings transfer", category: "Transfer", external_provider: "plaid", external_transaction_id: `leg-${id}` });
+  const debit = bankRow(first.find((row) => row.kind === "expense"), 900);
+  store.add(debit);
+  await store.refresh(); await store.refresh();
+  const partial = store.rows();
+  assert.equal(partial.length, 2);
+  assert.equal(partial.find((row) => row.kind === "expense").id, debit.id);
+  assert.equal(partial.find((row) => row.kind === "income").id, first.find((row) => row.kind === "income").id);
+  assert.deepEqual(partial.map((row) => [row.account_id, row.source_plan_leg]).sort(), first.map((row) => [row.account_id, row.source_plan_leg]).sort());
+  assert.equal(partial.find((row) => row.kind === "income").plan_provisional, 1);
+  store.add(bankRow(first.find((row) => row.kind === "income"), 901));
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().map((row) => row.id).sort(), [900, 901]);
+  assert.ok(store.rows().every((row) => !row.plan_provisional));
+  assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [771.54, 128.59, 299.87]);
+});
+
+test("ambiguous bank imports cannot consume a marked scheduled receipt", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  document.plans[0].completedRows = document.plans[0].completedRows.filter((row) => row.rowId.startsWith("allocation:"));
+  const store = ledger(accounts, document);
+  await store.refresh();
+  const first = store.rows();
+  for (const id of [900, 901]) store.add({ id, transaction_date: today, account_id: 1, currency: "USD", kind: "expense", amount: 199.87,
+    merchant: "Similar transfer", category: "Transfer", external_provider: "plaid", external_transaction_id: `ambiguous-${id}` });
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().filter((row) => row.plan_provisional).map((row) => row.id), first.map((row) => row.id));
+  assert.ok(store.rows().filter((row) => row.external_provider).every((row) => !row.source_plan_id));
+  assert.equal(store.rows().length, 4);
+});
+
+test("one bank debit shared by two marked scheduled transfers remains unclaimed", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  document.plans[0].includeAnnualReserve = false;
+  document.allocations.push({ ...document.allocations[0], id: "second", accountId: 2 });
+  document.plans[0].completedRows = ["saving", "second"].map((id) => ({ rowId: `allocation:${id}:${today}`, completedAt: `${today}T12:00:00.000Z` }));
+  const store = ledger(accounts, document);
+  await store.refresh();
+  const first = store.rows();
+  store.add({ id: 900, transaction_date: today, account_id: 1, currency: "USD", kind: "expense", amount: 199.87,
+    merchant: "Ambiguous transfer", category: "Transfer", external_provider: "plaid", external_transaction_id: "shared-debit" });
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().filter((row) => row.plan_provisional).map((row) => row.id), first.map((row) => row.id));
+  assert.equal(store.rows().find((row) => row.id === 900).source_plan_id, undefined);
+  assert.equal(store.rows().length, 5);
+});
+
+test("marking a mixed savings transfer Done adds its linked leg without changing manual automation", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  document.plans[0].includeAnnualReserve = false;
+  const markers = document.plans[0].completedRows.filter((row) => row.rowId.startsWith("allocation:"));
+  document.plans[0].completedRows = [];
+  const store = ledger([accounts[0], manual(3, "savings", 100, "USD")], document);
+  await store.refresh();
+  assert.equal(store.rows().length, 1);
+  assert.equal(store.rows()[0].account_id, 3);
+  assert.equal(store.accounts().find((row) => row.id === 3).nativeCurrentBalance, 299.87);
+  document.plans[0].completedRows = markers;
+  await store.refresh(); await store.refresh();
+  assert.equal(store.rows().length, 2);
+  assert.equal(store.rows().find((row) => row.account_id === 1).plan_provisional, 1);
+  assert.equal(financePlanTransactionMetadata(store.rows().find((row) => row.account_id === 3)).manualPlannerSource, true);
+  assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [771.54, 299.87]);
+});
+
+test("reopening a marked linked scheduled transfer removes only its unconfirmed receipt", async () => {
+  const { document, accounts } = completedLinkedSavings();
+  const unrelated = { id: 900, transaction_date: today, account_id: 1, currency: "USD", kind: "expense", amount: 5,
+    merchant: "Unrelated purchase", external_provider: "plaid", external_transaction_id: "unrelated" };
+  const store = ledger(accounts, document, [unrelated]);
+  await store.refresh();
+  document.plans[0].completedRows = document.plans[0].completedRows.filter((row) => !row.rowId.startsWith("allocation:"));
+  await store.refresh();
+  assert.equal(store.rows().length, 3);
+  assert.ok(store.rows().filter((row) => row.source_plan_id).every((row) => row.source_plan_row_id === `reserve:USD:${today}`));
+  document.plans[0].completedRows = [];
+  await store.refresh();
+  assert.deepEqual(store.rows(), [unrelated]);
+});
+
+test("marked linked salary and bill record their income and expense without duplicating a linked custom receipt", async () => {
+  const document = livePlanner();
+  document.salary = { amount: 500, currency: "USD", accountId: 1, payFrequency: "biweekly", firstPayDate: today };
+  document.bills = [{ id: "internet", name: "Internet", amount: 20, currency: "USD", cadence: "monthly", dueDay: 18, accountId: 1 }];
+  Object.assign(document.plans[0], { includeIncome: true,
+    completedRows: [`salary:${today}`, `bill:internet:${today}`].map((rowId) => ({ rowId, completedAt: `${today}T12:00:00.000Z` })) });
+  const account = { ...bank(1, 1480), currency: "USD" };
+  const store = ledger([account], document);
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().map((row) => [row.source_plan_row_id, row.kind, row.amount]), [
+    [`salary:${today}`, "income", 230.77], [`bill:internet:${today}`, "expense", 20],
+  ]);
+  assert.ok(store.rows().every((row) => row.plan_provisional === 1));
+
+  const linked = structuredClone(document);
+  linked.plans[0].entries.push(entry({ id: "paycheck", description: "Salary", kind: "income", amount: 230.77,
+    currency: "USD", accountId: 1, scheduledRowId: `salary:${today}` }));
+  linked.plans[0].completedRows.push(completion("paycheck"));
+  const linkedStore = ledger([account], linked);
+  await linkedStore.refresh(); await linkedStore.refresh();
+  assert.equal(linkedStore.rows().filter((row) => row.kind === "income").length, 1);
+  assert.equal(linkedStore.rows().find((row) => row.kind === "income").source_plan_row_id, "entry:paycheck");
+});
+
 test("same-save actual payments replace a scheduled bill and partial payments post only the remainder", async () => {
   for (const amount of [40, 100]) {
     const actual = entry({ id: "receipt", description: "Actual Internet", accountId: 1, amount,

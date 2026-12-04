@@ -1222,8 +1222,8 @@ function planCompletion(rows, plan, actual, document, rate, today) {
       completed: automatic || statementPaid || Boolean(completedAt),
       completionSource: automatic ? recordedByPlan ? "plan" : "transaction" : statementPaid ? "transaction" : completedAt ? "manual" : null,
       ...(completedAt ? { completedAt } : {}),
-      ...(recordedByPlan ? { planGenerated: true, recordedInAccounts: true,
-        awaitingBankSync: matches.some((match) => match.awaitingBankSync) } : {}),
+      ...(recordedByPlan ? { planGenerated: true, recordedInAccounts: true } : {}),
+      ...(automatic ? { awaitingBankSync: matches.some((match) => match.awaitingBankSync) } : {}),
       ...(matches.length && matches.every((match) => match.manualPlannerSource) ? { manualPlannerSource: true } : {}),
       ...(row.matchedOutsideWindow ? { recordedTransactions: matches.map((match) => ({ ...match })) } : {}),
       matchedTransactionIds: row.source === "creditCardDue" ? row.paymentTransactionIds || [] : matches.map((match) => match.transactionId).filter((id) => id != null),
@@ -1332,8 +1332,8 @@ function linkedPlanTransactions(rows, plan, actual, accounts, rate, today) {
       recordedTransactionsIncluded: plan.includeTransactions !== false,
       matchedTransactionIds: evidence.map((transaction) => transaction.transactionId),
       postedTransferAccountIds: [...new Set(evidence.map((transaction) => Number(transaction.accountId)))],
-      ...(recordedByPlan ? { planGenerated: true, recordedInAccounts: true,
-        awaitingBankSync: evidence.some((transaction) => transaction.awaitingBankSync) } : {}),
+      ...(recordedByPlan ? { planGenerated: true, recordedInAccounts: true } : {}),
+      awaitingBankSync: evidence.some((transaction) => transaction.awaitingBankSync),
       ...(complete ? { completed: true, completionSource: recordedByPlan ? "plan" : "transaction", completedAt: `${recordedDate}T00:00:00.000Z` } : {}),
     });
   }

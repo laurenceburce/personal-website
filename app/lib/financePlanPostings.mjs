@@ -278,7 +278,7 @@ export function financePlanPostingSpecs(document, accounts, existing = [], { tod
     }
   }
   const positive = specs.filter((spec) => spec.amount > 0);
-  if (primary && accounts.some(manualAccount))
+  if (primary && (accounts.some(manualAccount) || (primary.completedRows || []).length))
     positive.push(...scheduledManualSpecs(document, primary, accounts, existing, positive, transactions, today, rate, frozenEvents));
   if (new Set(positive.filter((spec) => spec.manualPlannerSource).map((spec) => keyFor(spec.planId, spec.rowId, ""))).size > 10000)
     throw tooManyMovements();
@@ -322,13 +322,28 @@ function reuseManualReceipts(document, primary, accounts, specs, transactions, t
 
 function scheduledManualSpecs(document, primary, accounts, existing, custom, transactions, today, rate, frozenEvents) {
   const mapped = accounts.map(mapFinanceActivityAccount).filter(Boolean);
+  const completed = new Set((primary.completedRows || []).map((row) => row.rowId));
   const hasPaydays = document.salary?.firstPayDate && (primary.includeIncome ||
     (primary.includeAllocations !== false && document.allocations?.length) ||
     (primary.includeAnnualReserve !== false && document.bills?.some((bill) => bill.cadence === "annual")));
   if (!hasPaydays && !document.bills?.length && !mapped.some((account) => account.creditCardDue)) return [];
   const byId = new Map(accounts.map((account) => [Number(account.id), account]));
   const reused = new Set(custom.map((spec) => spec.reusedTransactionId).filter(Boolean));
-  const history = transactions.filter((row) => !reused.has(Number(row.id)) && !ownGenerated(row, primary) && posted(row, today)).map((row) => ({
+  const completedReceipts = existing.filter((row) => String(row.source_plan_id) === String(primary.id) &&
+    completed.has(row.source_plan_row_id) && parse(row.plan_record_json).completedScheduledRow);
+  // Reconciliation owns imported replacements for a confirmed scheduled event.
+  // Keep its native legs authoritative while deriving specs, including when only
+  // one transfer leg has reached the bank feed or a match remains ambiguous.
+  const completedReceiptCandidate = (row) => providerRecord(row) && completedReceipts.some((receipt) =>
+    (!row.source_plan_id || (row.source_plan_id === receipt.source_plan_id &&
+      row.source_plan_row_id === receipt.source_plan_row_id && row.source_plan_leg === receipt.source_plan_leg)) &&
+    Number(row.account_id) === Number(receipt.account_id) && row.kind === receipt.kind && row.currency === receipt.currency &&
+    Math.abs(Number(row.amount) - Number(receipt.amount)) < 0.005 &&
+    Math.abs(Date.parse(`${dateOnly(row.posting_date || row.transaction_date)}T00:00:00Z`) -
+      Date.parse(`${dateOnly(receipt.posting_date || receipt.transaction_date)}T00:00:00Z`)) <= 3 * DAY);
+  const history = transactions.filter((row) => !reused.has(Number(row.id)) && !ownGenerated(row, primary) &&
+    !(String(row.source_plan_id) === String(primary.id) && completed.has(row.source_plan_row_id) &&
+      parse(row.plan_record_json).completedScheduledRow) && !completedReceiptCandidate(row) && posted(row, today)).map((row) => ({
     id: row.id, date: dateOnly(row.posting_date || row.transaction_date), kind: row.kind,
     amount: Number(row.amount), currency: row.currency, accountId: Number(row.account_id),
     merchant: row.merchant, category: row.category, note: row.note, provider: row.external_provider || "",
@@ -362,6 +377,7 @@ function scheduledManualSpecs(document, primary, accounts, existing, custom, tra
   const specs = [];
   for (const row of native) {
     if (row.date > today || (restart && row.date <= restart.date) || ["transaction", "manual"].includes(row.source)) continue;
+    const explicitlyRecorded = completed.has(row.id) && ["salary", "bill", "allocation", "reserve"].includes(row.source);
     if (frozenEvents.has(keyFor(primary.id, row.id, ""))) continue;
     // A carried or inferred payment is not proof of a new payment. Previously
     // posted receipts remain facts at their original date and native amount.
@@ -406,7 +422,7 @@ function scheduledManualSpecs(document, primary, accounts, existing, custom, tra
     const grouped = new Map();
     for (const move of moves) {
       const account = byId.get(Number(move.accountId));
-      if (!manualAccount(account) || account.currency !== move.currency || !move.amount) continue;
+      if (inactiveAccount(account) || (!manualAccount(account) && !explicitlyRecorded) || account.currency !== move.currency || !move.amount) continue;
       const key = `${Number(account.id)}:${move.currency}:${Math.sign(move.amount)}`;
       const previous = grouped.get(key);
       if (previous) previous.amount = money(previous.amount + Math.abs(move.amount));
@@ -418,8 +434,9 @@ function scheduledManualSpecs(document, primary, accounts, existing, custom, tra
       date: row.date, sourceAmount: row.grossAmount ?? row.amount, description: row.description,
       category: row.source === "reserve" || row.source === "creditCardDue" ||
         (row.source === "allocation" && row.allocationKind === "savings") ? "Transfer" : "Uncategorized",
-      conversionRate: rate, manualPlannerSource: true, plannerSource: row.source,
-      planScheduledRowId: row.id, awaitingBankSync: false,
+      conversionRate: rate, ...(manualAccount(byId.get(move.accountId)) ? { manualPlannerSource: true } : {}), plannerSource: row.source,
+      ...(explicitlyRecorded ? { completedScheduledRow: true } : {}),
+      planScheduledRowId: row.id, awaitingBankSync: Boolean(byId.get(move.accountId)?.external_provider && byId.get(move.accountId)?.external_account_id),
       transferAccountId: legs.length === 2 ? legs[1 - index].accountId : null,
       creditCardPaymentFor: row.source === "creditCardDue" ? row.creditAccountId : null,
       creditCardPaymentDueDate: row.source === "creditCardDue" ? row.dueDate : null,
@@ -464,7 +481,7 @@ export async function synchronizeFinancePlanPostings(connection, document, { tod
         AND t.duplicate_of_id IS NULL AND t.is_provider_removed = 0 AND t.transaction_date <= ?
         AND (t.external_provider IS NOT NULL AND t.external_provider <> '') FOR UPDATE`, [linkedAccountIds, today]);
   let transactions = [];
-  if (authoritative && accounts.some(manualAccount)) {
+  if (authoritative && (accounts.some(manualAccount) || (document.plans[0].completedRows || []).length)) {
     [transactions] = await connection.query(`SELECT t.*, DATE_FORMAT(t.transaction_date, '%Y-%m-%d') AS posting_date
       FROM personal_finance_transactions t WHERE t.pending = 0 AND t.duplicate_of_id IS NULL
         AND t.is_provider_removed = 0 AND t.transaction_date <= ? FOR UPDATE`, [today]);
