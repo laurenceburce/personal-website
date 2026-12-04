@@ -93,7 +93,7 @@ const renderExpanded = (rows, extra = {}) => {
   return renderToStaticMarkup(get());
 };
 
-test("full-screen planner retains its filters and expanded account columns when returning to the page", () => {
+test("floating planner filters and expanded account columns persist across full screen", () => {
   const get = harness({ rows: [row({ description: "Internet" }), row({ id: "other", description: "Coffee" })] });
   let tree = get();
   button(tree, "Expand accounts").props.onClick();
@@ -105,14 +105,17 @@ test("full-screen planner retains its filters and expanded account columns when 
   tree = get();
   assert.equal(tree.props.role, "dialog");
   assert.equal(tree.props["aria-modal"], true);
-  assert.equal(find(tree, (node) => node.props.className === "fpt-toolbar").props.hidden, true);
+  const tools = (tree) => find(tree, (node) => node.type?.name === "FinancePlannerToolbar");
+  assert.equal(tools(tree).props.filtersOpen, false);
   assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["1", "34", "37"]);
-  button(tree, "Filters · Active").props.onClick();
+  tools(tree).props.onToggleFilters();
   tree = get();
-  assert.equal(find(tree, (node) => node.props.className === "fpt-toolbar").props.hidden, false);
+  assert.equal(tools(tree).props.filtersOpen, true);
   button(tree, "Exit full screen").props.onClick();
   tree = get();
   assert.equal(tree.props.role, undefined);
+  assert.equal(tools(tree).props.filtersOpen, true);
+  assert.equal(tools(tree).props.filterCount, 1);
   assert.equal(find(tree, (node) => node.type === "input" && node.props.type === "search").props.value, "Internet");
   assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["1", "34", "37"]);
   const body = renderToStaticMarkup(tree).match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1];
@@ -975,7 +978,7 @@ test("Done status finds completed planner rows separately from recorded account 
 
 test("more filters expose their controls and invalid date ranges can be corrected or cleared", () => {
   const get = harness({ rows: [row()] });
-  const more = () => find(get(), (node) => node.type === "button" && node.props.className === "fpt-more-filters");
+  const more = () => find(get(), (node) => node.type === "button" && node.props.className === "fpt-more-filters" && node.props["aria-controls"]);
   const panel = () => control(get(), "More transaction filters");
   assert.equal(more().props["aria-expanded"], false);
   assert.equal(panel().props.hidden, true);

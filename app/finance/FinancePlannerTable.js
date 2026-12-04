@@ -7,6 +7,7 @@ import { DEFAULT_PLANNER_FILTERS, filterPlannerTransactions, getPlannerFilterCou
 import { SourceLabel } from "./FinancePlanLedger";
 import usePlannerFullscreen from "./usePlannerFullscreen";
 import usePlannerZoom, { MIN_PLANNER_ZOOM, MAX_PLANNER_ZOOM } from "./usePlannerZoom";
+import FinancePlannerToolbar from "./FinancePlannerToolbar";
 import "./finance-planner-table.css";
 
 const recorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
@@ -229,7 +230,7 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
 /** Display filters never alter stored entries, row order, or projected balances. */
 export default function FinancePlannerTable({
   plan, rows = [], accounts = [], today = localDate(), busy = false, loading = false,
-  viewKey,
+  viewKey, children, onAddTransaction, addTransactionDisabled = false,
   onEdit, onDelete, onEditOccurrence, onResetOccurrence, onToggleComplete, onRecord, onMoveRow,
 }) {
   const [filters, setFilters] = useState(DEFAULT_PLANNER_FILTERS);
@@ -238,7 +239,7 @@ export default function FinancePlannerTable({
   const [visibleAccountTypes, setVisibleAccountTypes] = useState(defaultAccountColumns);
   const [hiddenAccountIds, setHiddenAccountIds] = useState([]);
   const [jumpRequest, setJumpRequest] = useState(0);
-  const [fullscreenControls, setFullscreenControls] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const { fullscreen, panelRef, toggleRef, closeRef, enter, close, onKeyDown } = usePlannerFullscreen();
   const scrollerRef = useRef(null);
   const { zoom, setZoom, resetZoom } = usePlannerZoom({ fullscreen, scrollerRef });
@@ -372,10 +373,6 @@ export default function FinancePlannerTable({
       <div className="fpt-fullscreen-titlebar">
       <strong>Live planner</strong>
       <span className="fpt-fullscreen-count">{transactionCount} {transactionCount === 1 ? "transaction" : "transactions"}</span>
-      <button type="button" className="fpt-fullscreen-controls" aria-expanded={fullscreenControls}
-        aria-controls={`${tableId}-controls`} onClick={() => setFullscreenControls((value) => !value)}>
-        {fullscreenControls ? "Hide filters" : `Filters${filtered ? " · Active" : ""}`}
-      </button>
       <button type="button" ref={closeRef} className="fpt-fullscreen-toggle" onClick={close}>Exit full screen</button>
       </div>
       <div className="fpt-fullscreen-zoom" role="group" aria-label="Table zoom">
@@ -395,8 +392,23 @@ export default function FinancePlannerTable({
           onClick={resetZoom}>Reset</button>
       </div>
     </header>}
-    <div className="fpt-controls-region" hidden={fullscreen && !fullscreenControls}>
-    <div className="fpt-toolbar" id={`${tableId}-controls`} hidden={fullscreen && !fullscreenControls}>
+    <div className="fpt-table-actions">
+      <span className="fpt-count" aria-live="polite">{transactionCount}{filtered ? ` of ${totalTransactionCount}` : ""} {transactionCount === 1 ? "transaction" : "transactions"}</span>
+      {filtered && <button type="button" className="fpt-more-filters" onClick={() => setFiltersOpen(true)}>
+        {filterCount} active {filterCount === 1 ? "filter" : "filters"}
+      </button>}
+      <button type="button" className="fpt-jump-current" disabled={loading || currentId == null}
+        aria-controls={tableId} onClick={jumpToCurrent}>Jump to current</button>
+      <button type="button" ref={toggleRef} className="fpt-fullscreen-toggle" hidden={fullscreen}
+        aria-haspopup="dialog" onClick={enter}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg>
+        Full screen
+      </button>
+    </div>
+    <FinancePlannerToolbar filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((value) => !value)}
+      onCloseFilters={() => setFiltersOpen(false)} filterCount={filterCount}
+      onAddTransaction={onAddTransaction} busy={busy || addTransactionDisabled} loading={loading}>
+    <div className="fpt-toolbar" id={`${tableId}-controls`}>
       <label className="fpt-search"><span className="fp-sr-only">Search transactions</span>
         <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
         <input type="search" placeholder="Search names, categories or accounts" value={filters.search} disabled={loading}
@@ -423,7 +435,7 @@ export default function FinancePlannerTable({
         <summary>Account columns <span>{accountColumns.length}/{allAccountColumns.length}</span></summary>
         <div className="fpt-column-options">
           <strong>Balance columns</strong>
-          <p>Choose individual accounts to display. Account type controls remain below the toolbar when expanded.</p>
+          <p>Choose the accounts to display as balance columns.</p>
           <fieldset disabled={loading || !allAccountColumns.length}>
             <legend className="fp-sr-only">Visible account balance columns</legend>
             {allAccountColumns.map((account) => <label key={account.id}>
@@ -441,19 +453,12 @@ export default function FinancePlannerTable({
           }}>Show all accounts</button>
         </div>
       </details>
-      <button type="button" className="fpt-jump-current" disabled={loading || currentId == null}
-        aria-controls={tableId} onClick={jumpToCurrent}>Jump to current</button>
       {expanded && <button type="button" className="fpt-account-columns-toggle" disabled={loading || !allAccountColumns.length}
         aria-controls={tableId} aria-expanded={expanded} onClick={toggleAccountColumns}>
         {expanded ? "Collapse accounts" : "Expand accounts"}
       </button>}
-      <button type="button" ref={toggleRef} className="fpt-fullscreen-toggle" hidden={fullscreen}
-        aria-haspopup="dialog" onClick={() => { setFullscreenControls(false); enter(); }}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg>
-        Full screen
-      </button>
     </div>
-    <div className="fpt-filter-panel" id={filterId} hidden={!filtersExpanded || (fullscreen && !fullscreenControls)} role="group" aria-label="More transaction filters">
+    <div className="fpt-filter-panel" id={filterId} hidden={!filtersExpanded} role="group" aria-label="More transaction filters">
       <div className="fpt-filter-fields">
         <label><span>From date</span><input type="date" aria-label="Transactions from date" value={filters.fromDate}
           min="1900-01-01" max={filters.throughDate || "2200-12-31"} disabled={loading}
@@ -476,21 +481,17 @@ export default function FinancePlannerTable({
         </select></label>
       </div>
       {invalidDates && <p className="fpt-filter-error" role="alert">Through date must be on or after From date.</p>}
-      <p className="fpt-filter-hint">Filters apply within your timeline. Change the dates above to load a different period.</p>
+      <p className="fpt-filter-hint">Filters apply within your timeline. Use the timeline dates to load a different period.</p>
     </div>
-    <div className="fpt-results-toolbar" hidden={fullscreen && !fullscreenControls}>
+    <div className="fpt-results-toolbar">
       <div className="fpt-filter-tabs" role="group" aria-label="Transaction status">
         {[["all", "All"], ["upcoming", "Upcoming"], ["pending", "Pending"], ["recorded", "Recorded"], ["overdue", "Overdue"], ["done", "Done"], ["removed", "Removed"]].map(([value, label]) =>
           <button key={value} type="button" aria-pressed={filters.status === value} disabled={loading} onClick={() => setFilter("status", value)}>{label}</button>)}
       </div>
-      <span className="fpt-count" aria-live="polite">{transactionCount}{filtered ? ` of ${totalTransactionCount}` : ""} {transactionCount === 1 ? "transaction" : "transactions"}</span>
       {filtered && <button type="button" className="fpt-clear-filters" disabled={loading} onClick={clear}>Clear filters</button>}
       {filtered && <span className="fp-sr-only">{filterCount} active {filterCount === 1 ? "filter" : "filters"}</span>}
     </div>
-    {hasMovableRows && <p className="fpt-order-hint">{filtered
-      ? "Clear filters to reorder transactions within the same date."
-      : "Use each transaction’s ••• menu to move it up or down within the same date."}</p>}
-    {expanded && <fieldset className="fpt-account-visibility" disabled={loading} hidden={fullscreen && !fullscreenControls}>
+    {expanded && <fieldset className="fpt-account-visibility" disabled={loading}>
       <legend>Account columns</legend>
       <div className="fpt-account-visibility-options">{ACCOUNT_COLUMN_TYPES.map(([type, label]) =>
         <label key={type}><input type="checkbox" checked={visibleAccountTypes[type]} aria-controls={tableId}
@@ -499,10 +500,14 @@ export default function FinancePlannerTable({
       </div>
       {!accountColumns.length && <p role="status">All account columns are hidden. Select an account type to show it.</p>}
     </fieldset>}
-    </div>
+    {children}
+    </FinancePlannerToolbar>
+    {hasMovableRows && <p className="fpt-order-hint">{filtered
+      ? "Clear filters to reorder transactions within the same date."
+      : "Use each transaction’s ••• menu to move it up or down within the same date."}</p>}
     {!visible.length ? <div className="fpt-empty" role="status">
       <strong>{loading ? "Loading transactions…" : filtered ? "No transactions match your filters" : "No transactions in this date range"}</strong>
-      <p>{filtered ? "Adjust the account, dates or other filters, or clear them to see all transactions in your timeline." : "Change the dates above or add a transaction to your planner."}</p>
+      <p>{filtered ? "Adjust the account, dates or other filters, or clear them to see all transactions in your timeline." : "Open Planner tools to change the timeline dates or add a transaction."}</p>
     </div> : <div className="fpt-table-wrap" id={tableId} ref={scrollerRef} role="region"
       aria-label="Scrollable transaction table" aria-describedby={`${tableId}-hint`} tabIndex={0}>
       <table className="fpt-table" style={expanded || fullscreen ? tableStyle : undefined}>

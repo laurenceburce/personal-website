@@ -1516,15 +1516,6 @@ export default function FinanceAppClient({
               >
                 Add bill
               </Button>
-            ) : tab === "plans" ? (
-              <Button
-                icon="plus"
-                variant="primary"
-                onClick={() => open({ type: "entry" })}
-                disabled={!state.configured}
-              >
-                Add transaction
-              </Button>
             ) : tab === "spending" ? (
               <Button icon="plus" variant="primary" onClick={() => open({ type: "allocation" })} disabled={!state.configured}>
                 Add allocation
@@ -2048,7 +2039,6 @@ export default function FinanceAppClient({
                   <Button icon="settings" onClick={() => open({ type: "plan", plan })}>Planner settings</Button>
                 </div>
               </div>
-              <FinancePlannerRange range={plannerRange} today={today} minDate={plannerStartDate} onChange={changePlannerRange} loading={planActivityLoading} />
               {(bankRefreshError || planActivityError) && <div className="fp-alert fp-alert-warning" role="status">
                 {bankRefreshError || planActivityError} Showing the last available data.
                 <Button variant="text" onClick={() => refreshPlanBanks(true)}>Try again</Button>
@@ -2058,19 +2048,22 @@ export default function FinanceAppClient({
               <FinancePlannerAnalytics analytics={plannerAnalytics} loading={planWaitingForRecords || planActivityLoading} onReviewAccounts={() => navigate("accounts")} />
               <section className="fp-card fp-live-transactions" aria-label="Planner transactions">
                 <div className="fp-live-section-heading">
-                  <div><h2>Transactions & payments</h2><p>Balances after each transaction. Planned rows show estimates.</p></div>
+                  <div><h2>Transactions & payments</h2><p>{formatDate(plannerRange.startDate, { year: "numeric" })} – {formatDate(plannerRange.endDate, { year: "numeric" })} · Planned rows show estimates.</p></div>
                 </div>
-                {planWaitingForRecords ? <div className="fp-loading-state" role="status">{planActivityError
-                  ? "Refresh transactions to show balances for the current date." : "Loading transactions for these dates…"}</div> : (
-                  <Ledger today={today} plan={plan} accounts={accounts} rows={visiblePlanRows}
-                    viewKey={`${plannerRange.startDate}:${plannerRange.endDate}`}
-                    busy={busy} onToggleComplete={togglePlanCompletion} onRecord={recordScheduledRow}
-                    onEditOccurrence={(row) => open({ type: "occurrence", row, planId: plan.id })}
-                    onResetOccurrence={resetPlanOccurrence}
-                    onMoveRow={movePlanRow}
-                    onEdit={(entry) => open({ type: "entry", entry })}
-                    onDelete={(row) => open({ type: "deleteEntry", row })} />
-                )}
+                {planWaitingForRecords && <div className="fp-loading-state" role="status">{planActivityError
+                  ? "Refresh transactions to show balances for the current date." : "Loading transactions for these dates…"}</div>}
+                <Ledger today={today} plan={plan} accounts={accounts} rows={planWaitingForRecords ? [] : visiblePlanRows}
+                  viewKey={`${plannerRange.startDate}:${plannerRange.endDate}`}
+                  loading={planWaitingForRecords || planActivityLoading}
+                  onAddTransaction={() => open({ type: "entry" })} addTransactionDisabled={!state.configured}
+                  busy={busy} onToggleComplete={togglePlanCompletion} onRecord={recordScheduledRow}
+                  onEditOccurrence={(row) => open({ type: "occurrence", row, planId: plan.id })}
+                  onResetOccurrence={resetPlanOccurrence}
+                  onMoveRow={movePlanRow}
+                  onEdit={(entry) => open({ type: "entry", entry })}
+                  onDelete={(row) => open({ type: "deleteEntry", row })}>
+                  <FinancePlannerRange range={plannerRange} today={today} minDate={plannerStartDate} onChange={changePlannerRange} loading={planActivityLoading} />
+                </Ledger>
               </section>
               <div className="fp-live-support">
                 {recurringEntries.length > 0 && <details className="fp-plan-recurring-entries">

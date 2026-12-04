@@ -9,6 +9,7 @@ import {
   convert,
   entryOccurrences,
   formatDate,
+  forecastMatchesTransaction,
   getAnnualBillFunding,
   getAnnualReserveOpening,
   getCreditCardObligations,
@@ -883,6 +884,60 @@ test("one-cent monthly bill matches retain actual charges without adding a cent 
     assert.equal(unpaid.amount, 2, JSON.stringify(patch));
     assert.equal(unpaid.completed, false, JSON.stringify(patch));
   }
+});
+
+test("ChatGPT bills reconcile the Nov 30 Open AI charge without duplicate debt or a cent remainder", () => {
+  const base = { id: "live", startDate: "2026-11-01", endDate: "2026-12-31", balanceMode: "live", openingUsd: 0,
+    accountLinks: { availableUsdAccountId: 1 }, includeIncome: false, includeAllocations: false, includeAnnualReserve: false,
+    entries: [{ id: "pay-card", date: "2026-12-05", description: "Pay full card", kind: "transfer", amountMode: "cardBalance",
+      amount: 100, currency: "USD", fromAccountId: 1, toAccountId: 2 }] };
+  const accounts = [{ id: 1, type: "checking", currency: "USD", nativeCurrentBalance: 1000 },
+    { id: 2, type: "credit", currency: "USD", nativeCurrentBalance: 100 }];
+  const baseReceipt = { id: 101, date: "2026-11-30", kind: "expense", accountId: 2, amount: 19.99, currency: "USD",
+    merchant: "Open AI", provider: "plaid" };
+  for (const dueDay of [28, 29]) for (const includeTransactions of [true, false]) for (const merchant of ["Open AI", "OpenAI"]) {
+    const receipt = { ...baseReceipt, merchant };
+    const document = { salary: {}, allocations: [], bills: [{ id: "chatgpt", name: "ChatGPT", cadence: "monthly",
+      dueDay, amount: 20, currency: "USD", accountId: 2 }] };
+    const plan = { ...base, includeTransactions };
+    const before = structuredClone({ document, plan, accounts, receipt });
+    const rows = buildPlanRows(plan, document, 58, { accounts, transactions: [receipt], today: "2026-12-04" });
+    const novemberId = `bill:chatgpt:2026-11-${dueDay}`;
+    const completed = rows.find((row) => row.id === novemberId || row.matchedForecast?.id === novemberId);
+    assert.ok(completed, "the bank charge is associated with the November bill");
+    assert.equal(completed.completed, true);
+    assert.deepEqual(completed.matchedTransactionIds, [receipt.id]);
+    assert.equal(rows.some((row) => row.id === novemberId && !row.completed), false);
+    assert.equal(rows.find((row) => row.entryId === "pay-card").amount, 100, "the posted charge is already in live card debt");
+    assert.equal(rows.find((row) => row.id === `bill:chatgpt:2026-12-${dueDay}`).amount, 20);
+    assert.equal(rows.find((row) => row.id === `bill:chatgpt:2026-12-${dueDay}`).completed, false);
+    if (includeTransactions) assert.equal(completed.amount, 19.99, "the actual posted amount is retained");
+    assert.deepEqual({ document, plan, accounts, receipt }, before);
+
+    const boundary = buildPlanRows({ ...plan, startDate: `2026-11-${dueDay}`, endDate: `2026-11-${dueDay}` }, document, 58,
+      { accounts, matchingTransactions: [receipt], today: "2026-12-04" });
+    assert.equal(boundary.length, 1);
+    assert.equal(boundary[0].id, novemberId);
+    assert.equal(boundary[0].completed, true, "a date filter ending before the receipt still recognizes payment");
+    assert.equal(boundary[0].amount, 19.99);
+    assert.deepEqual(boundary[0].matchedTransactionIds, [receipt.id]);
+  }
+});
+
+test("ChatGPT merchant aliases preserve bill amount, date, account, currency and description guards", () => {
+  const bill = { id: "bill:chatgpt:2026-11-29", source: "bill", date: "2026-11-29", description: "ChatGPT",
+    amount: 20, currency: "USD", kind: "expense", accountId: 2 };
+  const receipt = { date: "2026-11-30", merchant: "Open AI", amount: 19.99, currency: "USD", kind: "expense", accountId: 2 };
+  for (const merchant of ["Open AI", "OPENAI", "Open.AI", "OPENAI *CHATGPT SUBSCR", "Chat GPT"])
+    assert.equal(forecastMatchesTransaction(bill, { ...receipt, merchant }), true, merchant);
+  assert.equal(forecastMatchesTransaction({ ...bill, description: "ChatGPT monthly subscription" }, receipt), true);
+  for (const patch of [{ amount: 19.98 }, { accountId: 3 }, { currency: "PHP" }, { kind: "income" }, { date: "2026-12-03" },
+    ...["Open Air Cinema", "Open Aisle", "AI subscription", "Other subscription"].map((merchant) => ({ merchant }))])
+    assert.equal(forecastMatchesTransaction(bill, { ...receipt, ...patch }), false, JSON.stringify(patch));
+  assert.equal(forecastMatchesTransaction({ ...bill, description: "ChatGPT Business" }, receipt), false,
+    "aliases do not discard other meaningful name tokens");
+  assert.equal(forecastMatchesTransaction({ ...bill, source: "manual" }, { ...receipt, date: bill.date }), false,
+    "manual entries retain their exact merchant matching");
 });
 
 test("bill rounding does not forgive a linked salary or manual-entry cent remainder", () => {

@@ -204,6 +204,9 @@ additional schedule and savings-target columns.
   the same day. The saved order is shared across devices, and running balances
   follow that sequence. Clear search and status filters before reordering;
   the starting balances row stays first and dates stay chronological.
+  Open the draggable **Planner tools** button for **Add transaction** and **Filters**.
+  Its floating filter panel includes timeline dates, search, status, and account controls,
+  and stays available in full screen. Closing it preserves your filters and column choices.
   Search by transaction name, category, merchant, or account, or choose a specific
   transaction account (including either side of a transfer). **More filters** adds
   inclusive dates, category, currency, and repeating or one-time activity within the
@@ -254,6 +257,8 @@ additional schedule and savings-target columns.
   Matching bills use a one-cent rounding tolerance consistently: a $1.99 posted
   charge can complete a $2 bill without creating another $0.01 payment or adding
   that cent to a projected card payoff. The recorded charge keeps its actual amount.
+  ChatGPT bills also recognize the bank merchant names **OpenAI** and **Open AI**
+  when the account, currency, amount, and payment dates match.
   Posted bill charges up to three days outside the selected dates can still
   complete their matching occurrence. Those receipts remain matching evidence;
   their money is not counted again inside the viewing window.

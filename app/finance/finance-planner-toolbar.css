@@ -1,0 +1,52 @@
+.fp-app .fpt-floating-tools { position: fixed; inset: 0; z-index: 240; pointer-events: none; }
+.fp-app .fpt-floating-tools [hidden] { display: none !important; }
+.fp-app .fpt-tools-launcher { position: fixed; right: 24px; bottom: 30%; display: grid; place-items: center; width: 54px; height: 54px; padding: 0; border: 1px solid #1b805b; border-radius: 50%; background: #167653; color: #fff; box-shadow: 0 6px 24px #123b2d30, 0 2px 5px #123b2d18; cursor: grab; touch-action: none; user-select: none; pointer-events: auto; }
+.fp-app .fpt-tools-launcher[style] { right: auto; bottom: auto; }
+.fp-app .fpt-tools-launcher:hover, .fp-app .fpt-tools-active { background: #105f42; box-shadow: 0 6px 28px #123b2d42, 0 0 0 5px #16765312; }
+.fp-app .fpt-tools-launcher:active { cursor: grabbing; }
+.fp-app .fpt-tools-badge { position: absolute; right: -3px; top: -4px; display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; box-sizing: border-box; border: 2px solid #fff; border-radius: 20px; color: #fff; background: #334155; font-size: 11px; font-weight: 700; }
+.fp-app .fpt-tools-menu { position: fixed; width: 200px; max-width: calc(100vw - 24px); padding: 7px; border: 1px solid #d8e1eb; border-radius: 14px; background: #fff; box-shadow: 0 10px 40px #0f172a22; pointer-events: auto; }
+.fp-app .fpt-tools-menu > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 10px 12px; border: 0; border-radius: 9px; background: transparent; color: #334155; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.fp-app .fpt-tools-menu > button:hover { color: #126b4b; background: #eff8f3; }
+.fp-app .fpt-tools-menu > button > svg { flex-shrink: 0; color: #167653; }
+.fp-app .fpt-tools-menu > button:disabled { opacity: .5; cursor: default; }
+.fp-app .fpt-tools-filter-count { margin-left: auto; padding: 2px 6px; border-radius: 5px; background: #e1f1e8; color: #126b4b; font-size: 12px; font-weight: 650; }
+.fp-app .fpt-floating-tools .fpt-tools-panel { position: fixed; right: 12px; top: 12px; box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px)); min-width: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid #d8e1eb; border-radius: 18px; background: #fff; color: #334155; box-shadow: 0 16px 64px #0f172a2b; pointer-events: auto; }
+.fp-app .fpt-floating-tools .fpt-tools-panel > header { position: sticky; top: 0; z-index: 12; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border-bottom: 1px solid #e9eef3; background: #fff; }
+.fp-app .fpt-floating-tools .fpt-tools-panel > header strong { display: block; color: #1e293b; font-size: 17px; font-weight: 650; }
+.fp-app .fpt-floating-tools .fpt-tools-panel > header small { display: block; margin-top: 4px; color: #64748b; font-size: 13px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel > header > button { display: grid; place-items: center; flex-shrink: 0; width: 38px; height: 38px; padding: 0; border: 1px solid #d8e1eb; border-radius: 9px; background: #f8fafc; color: #475569; cursor: pointer; }
+.fp-app .fpt-floating-tools .fpt-tools-panel > header > button:hover { background: #edf3ef; color: #126b4b; }
+.fp-app .fpt-floating-tools .fpt-tools-panel-body { min-width: 0; padding: 20px; }
+.fp-app .fpt-tools-launcher:focus-visible, .fp-app .fpt-tools-menu button:focus-visible, .fp-app .fpt-floating-tools .fpt-tools-panel button:focus-visible { outline: 3px solid #64a88a; outline-offset: 3px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-controls-region { max-height: none; overflow: visible; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-toolbar { display: flex; flex-wrap: wrap; gap: 10px; padding: 0; margin: 0 0 18px; max-height: none; overflow: visible; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-search, .fp-app .fpt-floating-tools .fpt-tools-panel .fpt-account-filter { box-sizing: border-box; flex: 1 1 100%; max-width: none; width: 100%; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-panel { margin: 0 0 16px; border-radius: 12px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-results-toolbar { padding: 0; margin: 0 0 16px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-tabs { flex-wrap: wrap; max-width: 100%; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-tabs button { flex: 1 1 auto; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-account-visibility { max-height: none; overflow: visible; border-radius: 12px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fpt-column-options { position: static; width: 100%; max-width: 100%; margin: 10px 0 0; box-shadow: none; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-range { padding: 18px; margin: 0 0 20px; border-radius: 12px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-range-heading { margin-bottom: 16px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-range h2 { font-size: 16px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-presets { width: 100%; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-presets button { flex: 1 1 calc(50% - 6px); }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-date-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-custom-label, .fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-date-form > button, .fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-date-form small { grid-column: 1 / -1; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-date-form input { width: 100%; }
+.fp-app .fpt-floating-tools .fpt-tools-panel .fp-live-date-arrow { display: none; }
+@media (max-width: 740px) {
+  .fp-app .fpt-tools-launcher { bottom: max(90px, env(safe-area-inset-bottom, 0px)); }
+  .fp-app .fpt-floating-tools .fpt-tools-panel { max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px)); }
+  .fp-app .fpt-floating-tools .fpt-tools-panel > header { padding: 15px 16px; }
+  .fp-app .fpt-floating-tools .fpt-tools-panel-body { padding: 16px; }
+  .fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-tabs { flex-wrap: wrap; overflow: visible; }
+  .fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-tabs button { flex: 1 1 auto; }
+  .fp-app .fpt-floating-tools .fpt-tools-panel input, .fp-app .fpt-floating-tools .fpt-tools-panel select { font-size: 16px; }
+}
+@media (max-width: 380px) {
+  .fp-app .fpt-floating-tools .fpt-tools-panel .fpt-filter-fields { grid-template-columns: minmax(0, 1fr); }
+}

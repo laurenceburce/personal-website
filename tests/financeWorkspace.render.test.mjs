@@ -1255,7 +1255,7 @@ test("adding a recurring plan entry stores one series and expands independent da
   const props = fixture("plans", 0, { bills: [] });
   const renderWorkspace = workspaceHarness(props);
   let tree = renderWorkspace();
-  findElement(tree, (node) => node.type?.name === "Button" && node.props.children === "Add transaction").props.onClick();
+  findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.onAddTransaction();
   tree = renderWorkspace();
   const form = findElement(tree, (node) => node.type?.name === "FinancePlanEntryForm");
   assert.ok(form);
@@ -2021,7 +2021,7 @@ test("live planner source entries refresh manual balances without a separate rec
   const card = { id: 37, name: "Manual PHP card", type: "credit", currency: "PHP", isLinked: false, nativeCurrentBalance: 25000 };
   const props = fixture("plans", 0, { bills: [] }, { accounts: [card] });
   const renderWorkspace = workspaceHarness(props);
-  findElement(renderWorkspace(), (node) => node.type?.name === "Button" && node.props.children === "Add transaction").props.onClick();
+  findElement(renderWorkspace(), (node) => node.type?.name === "FinancePlannerTable").props.onAddTransaction();
   const form = findElement(renderWorkspace(), (node) => node.type?.name === "FinancePlanEntryForm");
   assert.equal(form.props.manualAccountsFromPlanner, true);
   assert.equal(form.props.today, props.today);
@@ -2078,7 +2078,7 @@ test("manual planner balances use the account snapshot date after the page's ori
   assert.equal(analytics.today, nextDay);
   assert.equal(analytics.debt.PHP.current, 25020);
   assert.equal(analytics.debt.PHP.projected, 25020, "the new day's already-applied movement is not projected again");
-  findElement(tree, (node) => node.type?.name === "Button" && node.props.children === "Add transaction").props.onClick();
+  findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.onAddTransaction();
   tree = renderWorkspace();
   assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlanEntryForm").props.today, nextDay);
 });
@@ -2094,7 +2094,8 @@ test("manual balances wait for planner records from the same day, including fail
   props.initialPlanActivity.balanceHistoryThrough = props.today;
   const renderWorkspace = workspaceHarness(props);
   let tree = renderWorkspace();
-  assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlannerTable"), null);
+  assert.deepEqual(findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.rows, []);
+  assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.loading, true);
   assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlannerAnalytics").props.loading, true);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => ({ ok: true, json: async () => url.startsWith("/api/finance/activity")
@@ -2105,7 +2106,7 @@ test("manual balances wait for planner records from the same day, including fail
     await findElement(tree, (node) => node.type?.name === "Button" && node.props.children === "Refresh").props.onClick();
   } finally { globalThis.fetch = originalFetch; }
   tree = renderWorkspace();
-  assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlannerTable"), null,
+  assert.deepEqual(findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.rows, [],
     "a failed records refresh must not add today's planner movement to an already updated balance");
   assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlannerAnalytics").props.loading, true);
   assert.match(plain(renderToStaticMarkup(tree)), /Refresh transactions to show balances/);
@@ -2376,7 +2377,7 @@ test("an empty workspace opens one continuous live planner without a creation st
   assert.ok(!html.includes("Create a budget plan"));
   assert.ok(!html.includes("Delete plan"));
   assert.ok(!html.includes("Edit plan"));
-  findElement(tree, (node) => node.type?.name === "Button" && node.props.children === "Add transaction").props.onClick();
+  findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.onAddTransaction();
   tree = renderWorkspace();
   const editor = findElement(tree, (node) => node.type?.name === "FinancePlanEntryForm");
   assert.equal(editor.props.plan.id, "live-planner");
@@ -2425,7 +2426,7 @@ test("changing the timeline changes only the view and GET range while saves reta
     assert.equal(query.get("start"), "2026-11-02", "earlier future movements remain in the projection query");
     assert.equal(query.get("end"), "2026-11-30");
     assert.ok(!requests.some((request) => request.method === "PUT"));
-    findElement(tree, (node) => node.type?.name === "Button" && node.props.children === "Add transaction").props.onClick();
+    findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.onAddTransaction();
     const form = findElement(renderWorkspace(), (node) => node.type?.name === "FinancePlanEntryForm");
     await form.props.onSave({ id: "additional", date: "2026-11-10", description: "Outside the view", kind: "expense", accountId: 1,
       amount: 5, currency: "USD", recurrence: "once", recordNow: false });

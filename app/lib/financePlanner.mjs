@@ -534,6 +534,11 @@ function normalizedDescription(value) {
   ).join(" ");
 }
 
+function normalizedBillDescription(value) {
+  // Banks can identify the ChatGPT subscription by its billing merchant.
+  return normalizedDescription(value).replace(/\b(?:chat ?gpt|open ?ai)\b/g, "openai");
+}
+
 // Pending receipts are evidence of an unsettled task, separate from posted rows.
 function pendingBankAssignments(forecasts, transactions, today) {
   const candidates = forecasts.filter((row) => row.source === "manual" && ["income", "expense"].includes(row.kind) &&
@@ -619,9 +624,10 @@ export function forecastMatchesTransaction(forecast, transaction) {
         normalizedDescription(transaction.merchant)
     );
   if (forecast.source === "bill") {
-    const billName = normalizedDescription(forecast.description);
+    const billName = normalizedBillDescription(forecast.description);
+    const billMerchant = normalizedBillDescription(actualDescription);
     if (!billName) return false;
-    if (` ${actualDescription} `.includes(` ${billName} `)) return true;
+    if (` ${billMerchant} `.includes(` ${billName} `)) return true;
     const ignored = new Set([
       "bill",
       "annual",
@@ -633,7 +639,7 @@ export function forecastMatchesTransaction(forecast, transaction) {
     const tokens = billName
       .split(" ")
       .filter((token) => token.length >= 3 && !ignored.has(token));
-    const actualTokens = new Set(actualDescription.split(" "));
+    const actualTokens = new Set(billMerchant.split(" "));
     return (
       tokens.length > 0 && tokens.every((token) => actualTokens.has(token))
     );
