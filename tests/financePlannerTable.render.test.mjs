@@ -1408,6 +1408,88 @@ test("account columns use row snapshots instead of aggregate totals or current a
   assert.doesNotMatch(accountCell(html, 1), /\$9,999\.00|\$8,888\.00/);
 });
 
+const renderedRow = (html, id) => html.match(new RegExp(`<tr\\b[^>]*data-row-id="${id}"[^>]*>[\\s\\S]*?<\\/tr>`))?.[0];
+const overdrawnCell = (html, id) => new RegExp(`<td\\b(?=[^>]*data-account-id="${id}")(?=[^>]*class="[^"]*\\bfpt-account-overdrawn\\b)[^>]*>`).test(html);
+
+test("negative recorded and projected checking or savings snapshots flag their row and native account cell", () => {
+  const bank = [...accounts, { id: 2, name: "Dollar savings", type: "savings", currency: "USD" },
+    { id: 35, name: "Peso checking", account_type: "checking", currency: "PHP" }];
+  const cases = [["recorded-usd-checking", "recorded", 1, -10], ["projected-usd-savings", "projected", 2, -0.01],
+    ["projected-php-checking", "projected", 35, -50], ["recorded-php-savings", "recorded", 34, -2.50]];
+  const rows = cases.map(([id, kind, negativeId, value]) => row({ id, balanceUsd: 500, balancePhp: 5000,
+    projectedBalanceUsd: 500, projectedBalancePhp: 5000, accountBalanceSnapshotKind: kind,
+    accountBalanceSnapshot: bank.map((account) => ({ accountId: account.id, currency: account.currency,
+      balance: account.id === negativeId ? value : account.currency === "USD" ? 100 : 2000 })) }));
+  const before = structuredClone({ bank, rows });
+  const html = renderExpanded(rows, { accounts: bank });
+  for (const [id, , negativeId] of cases) {
+    const markup = renderedRow(html, id);
+    assert.match(markup, /<tr\b[^>]*class="[^"]*\bfpt-row-negative-balance\b/, id);
+    assert.match(markup, /Negative account balance/i, "the warning remains understandable without its color");
+    for (const account of bank)
+      assert.equal(overdrawnCell(markup, account.id), account.id === negativeId, `${id}: only the negative bank account is marked`);
+  }
+  assert.deepEqual({ bank, rows }, before, "highlighting cannot modify balances or account metadata");
+});
+
+test("negative-balance warnings ignore debt, unavailable history, invalid values and unrelated live balances", () => {
+  const bank = [...accounts.map((account) => ({ ...account, nativeCurrentBalance: -999 })),
+    { id: 2, name: "Cash", type: "cash", currency: "USD" },
+    { id: 90, name: "Archived checking", type: "checking", currency: "USD", isArchived: true },
+    { id: 91, name: "Merged savings", type: "savings", currency: "PHP", mergedIntoAccountId: 34 },
+    { id: 92, name: "Euro checking", type: "checking", currency: "EUR" }];
+  const valid = [{ accountId: 1, currency: "USD", balance: 0 }, { accountId: 34, currency: "PHP", balance: 2000 },
+    { accountId: 37, currency: "PHP", balance: -600, isDebt: true }];
+  const rows = [row({ id: "zero-and-credit", accountBalanceSnapshot: valid }),
+    row({ id: "positive-card-debt", accountBalanceSnapshot: valid.map((snapshot) => snapshot.accountId === 37 ? { ...snapshot, balance: 600 } : snapshot) }),
+    row({ id: "opening-anchor", isOpeningBalance: true, accountBalanceSnapshotKind: "recorded",
+      accountBalanceSnapshot: [{ accountId: 1, currency: "USD", balance: -5 }] }),
+    row({ id: "unavailable", accountBalanceSnapshotKind: "unavailable", accountBalanceSnapshot: [{ accountId: 1, currency: "USD", balance: -5 }] }),
+    row({ id: "missing", accountBalanceSnapshotKind: "recorded", accountBalanceSnapshot: undefined }),
+    ...[null, undefined, NaN, Infinity, -Infinity, "-10"].map((value, index) => row({ id: `invalid-${index}`,
+      accountBalanceSnapshot: [{ accountId: 1, currency: "USD", balance: value }] })),
+    row({ id: "wrong-currency", accountBalanceSnapshot: [{ accountId: 1, currency: "PHP", balance: -5 }] }),
+    row({ id: "other-accounts", accountBalanceSnapshot: [
+      { accountId: 2, currency: "USD", balance: -5 }, { accountId: 90, currency: "USD", balance: -5 },
+      { accountId: 91, currency: "PHP", balance: -5 }, { accountId: 92, currency: "EUR", balance: -5 },
+      { accountId: 999, currency: "USD", balance: -5 },
+    ] }),
+    row({ id: "negative-movement", projectedBalanceUsd: -999, balanceUsd: -999, accountBalanceSnapshot: valid,
+      accountMovements: [{ accountId: 1, currency: "USD", amount: -999 }] }),
+  ];
+  const before = structuredClone({ bank, rows });
+  const html = renderExpanded(rows, { accounts: bank });
+  assert.doesNotMatch(html, /fpt-row-negative-balance|fpt-account-overdrawn|Negative account balance/i);
+  assert.deepEqual({ bank, rows }, before);
+});
+
+test("a negative individual account keeps its row warning when columns are collapsed or filtered out", () => {
+  const rows = [row({ id: "overdrawn", projectedBalanceUsd: 1000, projectedBalancePhp: 5000,
+    accountBalanceSnapshot: [{ accountId: 1, currency: "USD", balance: 1000 },
+      { accountId: 34, currency: "PHP", balance: -50 }, { accountId: 37, currency: "PHP", balance: 600, isDebt: true }] })];
+  const before = structuredClone(rows);
+  const get = harness({ rows });
+  const assertFlagged = () => {
+    const html = renderToStaticMarkup(get());
+    assert.match(renderedRow(html, "overdrawn"), /fpt-row-negative-balance/);
+    assert.match(renderedRow(html, "overdrawn"), /Negative account balance/i);
+    return html;
+  };
+  assert.deepEqual(accountColumns(assertFlagged()), [], "compact totals can be positive while an individual account is negative");
+  button(get(), "Expand accounts").props.onClick();
+  assert.equal(overdrawnCell(assertFlagged(), 34), true);
+  control(get(), "Show Peso savings balance column").props.onChange({ target: { checked: false } });
+  assert.ok(!accountColumns(assertFlagged()).includes("34"));
+  button(get(), "Show all accounts").props.onClick();
+  control(get(), "Show PHP balance columns").props.onChange({ target: { checked: false } });
+  assert.ok(!accountColumns(assertFlagged()).includes("34"));
+  control(get(), "Show running balance column").props.onChange({ target: { checked: false } });
+  assertFlagged();
+  button(get(), "Collapse accounts").props.onClick();
+  assert.deepEqual(accountColumns(assertFlagged()), []);
+  assert.deepEqual(rows, before);
+});
+
 test("current row is the last transaction today, then nearest past or first upcoming activity", () => {
   const rows = [row({ id: "older", date: "2026-11-16" }), row({ id: "first-today", date: today }),
     row({ id: "latest-today", date: today }), row({ id: "future", date: "2026-11-20" })];

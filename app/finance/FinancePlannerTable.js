@@ -29,6 +29,12 @@ const defaultAccountColumns = () => ({ checking: true, savings: true, credit: tr
 const defaultAccountCurrencies = () => ({ USD: true, PHP: true });
 const FILTER_SECTIONS = [["transactions", "Transactions"], ["columns", "Columns"], ["timeline", "Timeline"]];
 
+function hasNegativeDepositBalance(row, account, snapshot = row.accountBalanceSnapshot?.find((item) => Number(item.accountId) === Number(account.id))) {
+  return !row.isOpeningBalance && ["recorded", "projected"].includes(row.accountBalanceSnapshotKind) &&
+    ["checking", "savings"].includes(account.type || account.account_type) &&
+    (!snapshot?.currency || snapshot.currency === account.currency) && Number.isFinite(snapshot?.balance) && snapshot.balance < 0;
+}
+
 function creditCardBalances(row, accounts) {
   const snapshots = new Map((row.accountBalanceSnapshot || []).map((item) => [Number(item.accountId), item]));
   return ["USD", "PHP"].map((currency) => {
@@ -210,9 +216,10 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
   const fallbackAmount = fallbackAccountAmount(row, account);
   const debt = ["credit", "loan"].includes(account.type || account.account_type);
   const negative = Number.isFinite(value) && (debt ? value > 0 : value < 0);
-  return <td className={`fpt-account-balance${negative ? " fpt-negative" : ""}`} data-account-id={account.id}
+  const overdrawn = hasNegativeDepositBalance(row, account, snapshot);
+  return <td className={`fpt-account-balance${negative ? " fpt-negative" : ""}${overdrawn ? " fpt-account-overdrawn" : ""}`} data-account-id={account.id}
     data-currency={account.currency} data-group-start={groupStart || undefined}
-    title={`${row.accountBalanceSnapshotNote || "Account balance after this transaction"}${Number.isFinite(value) && debt ? value < 0 ? " Credit balance." : " Balance owed." : ""}${Number.isFinite(recordedSnapshot?.balance) ? ` Recorded balance: ${money(recordedSnapshot.balance, account.currency)}.` : ""}`}>
+    title={`${row.accountBalanceSnapshotNote || "Account balance after this transaction"}${overdrawn ? " Negative account balance." : ""}${Number.isFinite(value) && debt ? value < 0 ? " Credit balance." : " Balance owed." : ""}${Number.isFinite(recordedSnapshot?.balance) ? ` Recorded balance: ${money(recordedSnapshot.balance, account.currency)}.` : ""}`}>
     <span>{Number.isFinite(value) ? money(value, account.currency) : "\u2014"}</span>
     {Number.isFinite(value) && debt && <small className="fp-sr-only">{value < 0 ? "Credit balance" : "Balance owed"}</small>}
     {involved && <div className="fpt-account-tags" role="group" aria-label={`Activity in ${getPlannerAccountLabel(account, accounts)} for ${getPlannerTransactionLabel(row, accounts)}`}>
@@ -681,17 +688,19 @@ export default function FinancePlannerTable({
           const currentRow = String(row.id) === currentId;
           const isToday = row.date === today;
           const done = recorded(row, today);
+          const negativeAccounts = allAccountColumns.filter((account) => hasNegativeDepositBalance(row, account));
           const awaitingBankMatch = row.awaitingBankSync && !row.bankPending && !row.bankPendingRemoved;
           const overdue = pastDue(row, today);
           const reviewPayment = !done && !overdue && row.source === "creditCardDue" && !row.estimated && row.missedPayment;
           return <tr key={row.id} ref={(node) => {
             if (node) rowRefs.current.set(String(row.id), node); else rowRefs.current.delete(String(row.id));
           }} aria-current={currentRow ? "true" : undefined} data-row-id={row.id}
-            className={`fpt-row fpt-category-${category.key}${dateSpans.has(index) ? " fpt-date-start" : ""}${recorded(row, today) ? " fpt-row-recorded" : ""}${overdue ? " fpt-row-overdue" : ""}${isToday ? " fpt-row-today" : ""}${currentRow ? " fpt-row-current" : ""}`}>
+            className={`fpt-row fpt-category-${category.key}${dateSpans.has(index) ? " fpt-date-start" : ""}${recorded(row, today) ? " fpt-row-recorded" : ""}${overdue ? " fpt-row-overdue" : ""}${isToday ? " fpt-row-today" : ""}${currentRow ? " fpt-row-current" : ""}${negativeAccounts.length ? " fpt-row-negative-balance" : ""}`}>
             {dateSpans.has(index) && <td className="fpt-date" rowSpan={dateSpans.get(index)}>
               <time dateTime={row.date} title={formatDate(row.date, { year: "numeric" })}>{formatDate(row.date, { month: "short", day: "numeric" })}</time>
             </td>}
             <td className="fpt-transaction">
+              {negativeAccounts.length > 0 && <span className="fp-sr-only">Negative account balance: {negativeAccounts.map((account) => getPlannerAccountLabel(account, accounts)).join(", ")}.</span>}
               <div className="fpt-description-line"><div className="fpt-description-title"><strong>{description}</strong>
                 {(actions || canRecord || canReorder) && <FinancePlannerRowActions label={description} containerRef={panelRef}>
                 {canRecord && <button type="button" className="fpt-record" disabled={busy}

@@ -140,6 +140,15 @@
 .fp-app .fpt-table .fpt-row-overdue > .fpt-account-balance[data-currency] { background: #fdf0ed; }
 .fp-app .fpt-accounts-expanded .fpt-projection-heading, .fp-app .fpt-accounts-expanded .fpt-projection { border-left: 2px solid #c8d5cd; }
 
+/* Negative deposit balances take precedence over currency and current-row fills. */
+.fp-app .fpt-table .fpt-row-negative-balance > td:not(.fpt-date),
+.fp-app .fpt-table .fpt-row-negative-balance:hover > td:not(.fpt-date),
+.fp-app .fpt-table .fpt-row-negative-balance > .fpt-account-balance[data-currency] { border-bottom-color: #e8b9b2; background: #fff0ed; }
+.fp-app .fpt-table .fpt-row-negative-balance > .fpt-transaction { box-shadow: inset 3px 0 #b74537; }
+.fp-app .fpt-row-negative-balance .fpt-description-title > strong { color: #9e3328; }
+.fp-app .fpt-table .fpt-row-negative-balance > .fpt-account-balance.fpt-account-overdrawn[data-currency] { background: #fbd7d2; box-shadow: inset 0 0 0 1px #e7a79f; }
+.fp-app .fpt-account-balance.fpt-account-overdrawn > span { color: #9e3328; font-weight: 700; }
+
 /* Full planning context stays below the ledger until requested. */
 .fp-app .fpt-notes { margin-top: 14px; border: 1px solid #e0e8e2; border-radius: 9px; background: #fcfdfb; }
 .fp-app .fpt-notes > summary { padding: 11px 13px; color: #617568; font-size: 13px; font-weight: 500; cursor: pointer; }
