@@ -230,7 +230,8 @@ additional schedule and savings-target columns.
   **Reserves & planning notes**
   below the table contains statement, reserve, conversion, and matching evidence.
   Each transaction's menu sits beside its description and includes recording,
-  editing, and deletion where available.
+  editing, and deletion where available. It stays on screen beside its button,
+  including near table edges and in the zoomed full-screen view.
   The table scrolls within a fixed-height viewport and initially positions the
   highlighted latest row for today (or the nearest activity). **Jump to current**
   returns there without moving the page; refreshes preserve your browsing position.

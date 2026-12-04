@@ -1,0 +1,10 @@
+.fp-app .fpt-row-action-popover { position: fixed; z-index: 260; box-sizing: border-box; max-width: calc(100vw - 16px); margin: 0; padding: 5px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid #d8e1eb; border-radius: 10px; background: #fff; color: #475569; box-shadow: 0 8px 28px #0f172a26; font-size: 14px; line-height: 1.4; }
+.fp-app .fpt-row-action-popover button { display: block; width: 100%; min-height: 40px; padding: 9px 11px; border: 0; border-radius: 6px; background: transparent; color: #475569; font: inherit; font-size: 14px; line-height: 1.4; text-align: left; cursor: pointer; }
+.fp-app .fpt-row-action-popover button:hover { background: #f1f5f9; }
+.fp-app .fpt-row-action-popover button:focus-visible { outline: 2px solid #64a88a; outline-offset: -2px; }
+.fp-app .fpt-row-action-popover button.fpt-delete { color: #a44c3c; }
+.fp-app .fpt-row-action-popover button:disabled { opacity: .45; cursor: default; }
+.fp-app .fpt-row-action-popover .fpt-row-order-actions { margin-top: 4px; padding-top: 4px; border-top: 1px solid #e0e8e2; }
+@media (pointer: coarse) {
+  .fp-app .fpt-row-action-popover button { min-height: 44px; }
+}

@@ -8,6 +8,7 @@ import { SourceLabel } from "./FinancePlanLedger";
 import usePlannerFullscreen from "./usePlannerFullscreen";
 import usePlannerZoom, { MIN_PLANNER_ZOOM, MAX_PLANNER_ZOOM } from "./usePlannerZoom";
 import FinancePlannerToolbar from "./FinancePlannerToolbar";
+import FinancePlannerRowActions from "./FinancePlannerRowActions";
 import "./finance-planner-table.css";
 
 const recorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
@@ -689,8 +690,7 @@ export default function FinancePlannerTable({
             </td>}
             <td className="fpt-transaction">
               <div className="fpt-description-line"><div className="fpt-description-title"><strong>{description}</strong>
-                {(actions || canRecord || canReorder) && <details className="fpt-action-menu"><summary aria-label={`Actions for ${description}`}>•••</summary><div
-                  onClick={(event) => { if (event.target.closest("button")) event.currentTarget.parentElement.open = false; }}>
+                {(actions || canRecord || canReorder) && <FinancePlannerRowActions label={description} containerRef={panelRef}>
                 {canRecord && <button type="button" className="fpt-record" disabled={busy}
                   aria-label={`Record ${row.kind === "income" ? "receipt" : "payment"}: ${description}`} onClick={() => !busy && onRecord(row)}>
                   {row.kind === "income" ? "Record receipt" : "Record payment"}</button>}
@@ -717,7 +717,7 @@ export default function FinancePlannerTable({
                   </div>}
                   {manualEntry && <button type="button" className="fpt-delete" disabled={busy || !onDelete}
                     aria-label={`Delete ${description}`} onClick={() => !busy && onDelete?.(manualEntry)}>Delete{row.recurring ? " recurring entry" : ""}</button>}
-                </div></details>}
+                </FinancePlannerRowActions>}
               </div>
                 {row.isOpeningBalance ? <span className="fpt-status-pill">Start</span>
                   : row.bankPending ? <span className="fpt-status-pill fpt-status-pending">Pending</span>

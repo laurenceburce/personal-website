@@ -1108,8 +1108,10 @@ test("partly recorded transfers show each account's own change and avoid duplica
 test("transaction menu and recording controls sit beside the description title", () => {
   const get = harness({ rows: [row()], onToggleComplete() {}, onRecord() {} });
   const title = find(get(), (node) => node.props?.className === "fpt-description-title");
-  const menu = find(title, (node) => node.type === "details" && node.props.className === "fpt-action-menu");
+  const menu = find(title, (node) => node.type?.name === "FinancePlannerRowActions");
   assert.ok(menu);
+  assert.equal(menu.props.label, "Internet");
+  assert.equal(menu.props.containerRef, get().props.ref, "actions mount outside the scrolling and zoomed table, inside the planner");
   assert.ok(find(menu, (node) => node.props?.["aria-label"] === "Record payment: Internet"));
   assert.ok(button(menu, "Mark done"));
   assert.equal(find(get(), (node) => node.props?.className === "fpt-actions"), undefined);
