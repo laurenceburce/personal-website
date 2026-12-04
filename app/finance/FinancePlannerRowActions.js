@@ -130,7 +130,13 @@ export default function FinancePlannerRowActions({ label, containerRef, children
       style={position ? { ...position, visibility: "visible" } : { left: 0, top: 0, width: MENU_WIDTH, visibility: "hidden" }}
       onKeyDown={keyDown} onClickCapture={(event) => {
         const button = event.target.closest?.("button");
-        if (button && !button.disabled && menu.current?.contains(button)) close(true);
+        // Establish the dialog's return target without removing its action
+        // before the child's click handler has received this event.
+        if (button && !button.disabled && menu.current?.contains(button) && trigger.current?.isConnected !== false)
+          trigger.current?.focus({ preventScroll: true });
+      }} onClick={(event) => {
+        const button = event.target.closest?.("button");
+        if (button && !button.disabled && menu.current?.contains(button)) close();
       }}>{children}</div>, containerRef.current) : <div id={panelId} hidden>{children}</div>}
   </details>;
 }

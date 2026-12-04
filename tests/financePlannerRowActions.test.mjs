@@ -81,7 +81,9 @@ function harness(options = {}) {
   });
   const first = focusable("action-first"), disabled = focusable("action-disabled", true), last = focusable("action-last");
   const menuScroll = {};
-  const children = [createElement("button", { key: 1, onClick() { order.push("action"); assert.equal(document.activeElement?.name, "trigger"); } }, "Edit"),
+  const children = [createElement("button", { key: 1, onClick() {
+    order.push("action"); assert.equal(document.activeElement?.name, "trigger"); options.onAction?.(document);
+  } }, "Edit"),
     createElement("button", { key: 2, disabled: true }, "Disabled"), createElement("button", { key: 3 }, "Delete")];
   const hookEffect = (queue, effect, dependencies) => {
     const index = cursor++, previous = slots[index];
@@ -149,8 +151,9 @@ function harness(options = {}) {
   };
 }
 
-test("actions portal outside the table, focus after placement and close before a row handler opens a dialog", () => {
-  const app = harness({ anchor: { left: 3, top: 500, bottom: 520 } });
+test("actions remain mounted through capture and the row handler, then close without taking dialog focus", () => {
+  const dialog = { name: "dialog" };
+  const app = harness({ anchor: { left: 3, top: 500, bottom: 520 }, onAction(document) { document.activeElement = dialog; } });
   assert.equal(app.trigger.props["aria-expanded"], false);
   assert.ok(find(app.tree, (node) => node.props?.id === app.trigger.props["aria-controls"] && node.props.hidden));
   app.open();
@@ -159,11 +162,20 @@ test("actions portal outside the table, focus after placement and close before a
   assert.equal(app.panel.props.style.left, 8);
   assert.equal(app.panel.props.style.top, 336);
   assert.equal(app.document.activeElement, app.first);
-  app.panel.props.onClickCapture({ target: app.first });
+  const click = { target: app.first };
+  app.panel.props.onClickCapture(click);
+  app.render();
+  assert.ok(app.panel, "capture must leave the action mounted for its click handler");
+  assert.equal(app.trigger.props["aria-expanded"], true);
   app.props.children[0].props.onClick();
+  app.render();
+  assert.ok(app.panel, "the child's action runs before menu dismissal");
+  assert.equal(app.document.activeElement, dialog);
+  app.panel.props.onClick(click);
   app.render();
   assert.equal(app.trigger.props["aria-expanded"], false);
   assert.equal(app.panel, undefined);
+  assert.equal(app.document.activeElement, dialog, "bubble dismissal must not restore focus over an opened dialog");
   assert.deepEqual(app.order.slice(-2), ["focus:trigger", "action"]);
   app.unmount();
 });
