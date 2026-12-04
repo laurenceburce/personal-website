@@ -41,6 +41,7 @@ export default function FinancePlanEntryForm({
     amount: "",
     currency: "USD",
     ...entry,
+    receivedAmount: entry?.receivedAmount ?? "",
     kind: entry?.kind === "transfer" && accounts.some((account) => Number(account.id) === Number(entry.toAccountId) && account.type === "credit")
       ? "cardPayment" : entry?.kind || "expense",
     recordNow: completed,
@@ -58,6 +59,9 @@ export default function FinancePlanEntryForm({
     return account ? `Planner default · ${account.name}` : "Unassigned";
   };
   const oppositeCurrency = draft.currency === "USD" ? "PHP" : "USD";
+  const hasReceivedAmount = String(draft.receivedAmount ?? "").trim() !== "";
+  const receivedAmountError = draft.kind === "conversion" && hasReceivedAmount &&
+    (!Number.isFinite(Number(draft.receivedAmount)) || Number(draft.receivedAmount) <= 0 || Number(draft.receivedAmount) > 999999999);
   const selectedAccountIds = transfer ? [draft.fromAccountId, draft.toAccountId]
     : draft.kind === "conversion" ? [draft.fromAccountId || availableAccountId(draft.currency), draft.toAccountId || availableAccountId(oppositeCurrency)].filter(Boolean)
     : [draft.accountId || availableAccountId(draft.currency)];
@@ -92,13 +96,14 @@ export default function FinancePlanEntryForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || disabled || missingPaydaySchedule || dateError) return;
+        if (receivedAmountError) return setError("Enter a received amount greater than zero, or leave it blank to use the reference rate.");
         if (recording && draft.date > today) return setError("Record a transaction on today’s date or an earlier date. Future payments stay planned.");
         if (recording && ((transfer || draft.kind === "conversion")
           ? !draft.fromAccountId || !draft.toAccountId : !draft.accountId))
           return setError("Choose the account for this recorded transaction.");
         if (cardPayment && (!card || card.type !== "credit")) return setError("Choose the credit card receiving this payment.");
         if (liveCardBalance && !knownDebt) return setError("Refresh the card balance or enter a fixed payment amount.");
-        const { recordNow, ...fields } = draft;
+        const { recordNow, receivedAmount, ...fields } = draft;
         setError("");
         onSave({
           ...fields,
@@ -106,6 +111,7 @@ export default function FinancePlanEntryForm({
           kind: cardPayment ? "transfer" : draft.kind,
           description: draft.description.trim(),
           amount: Number(paymentAmount),
+          ...(draft.kind === "conversion" && hasReceivedAmount ? { receivedAmount: Number(receivedAmount) } : {}),
           ...(cardPayment || draft.amountMode ? { amountMode: liveCardBalance ? "cardBalance" : "fixed" } : {}),
           ...(!recurring ? { recordNow: Boolean(recording) } : {}),
           recurrence: draft.recurrence,
@@ -129,7 +135,7 @@ export default function FinancePlanEntryForm({
           <select value={draft.kind} onChange={(event) => {
             const kind = event.target.value;
             setError("");
-            setDraft((current) => ({ ...current, kind,
+            setDraft((current) => ({ ...current, kind, receivedAmount: "",
               toAccountId: (current.kind === "conversion") !== (kind === "conversion") ||
                 (kind === "cardPayment" && !accounts.some((account) => Number(account.id) === Number(current.toAccountId) && account.type === "credit"))
                 ? null : current.toAccountId,
@@ -245,6 +251,7 @@ export default function FinancePlanEntryForm({
               accountId: null,
               fromAccountId: null,
               toAccountId: null,
+              receivedAmount: "",
             }))}
           >
             <option value="USD">USD · US dollar</option>
@@ -252,6 +259,11 @@ export default function FinancePlanEntryForm({
           </select>
         </Field>
       </div>
+      {draft.kind === "conversion" && <Field label={`Amount received · ${oppositeCurrency}`}
+        hint="Enter the actual amount received in the destination account. Leave blank to use the reference rate.">
+        <FinanceNumberInput min="0.01" max="999999999" step="0.01" value={draft.receivedAmount}
+          placeholder="Use reference rate" onChange={(event) => set("receivedAmount", event.target.value)}/>
+      </Field>}
       {transfer || draft.kind === "conversion" ? (
         <div className="fp-form-grid">
           <Field label="From account">
@@ -311,8 +323,8 @@ export default function FinancePlanEntryForm({
       {error && <p className="fp-alert fp-alert-error" role="alert">{error}</p>}
       {draft.kind === "conversion" && (
         <p className="fp-conversion-note">
-          Receive {money(convert(draft.amount, draft.currency, draft.currency === "USD" ? "PHP" : "USD", rate), draft.currency === "USD" ? "PHP" : "USD")}
-          {" "}at the current reference rate. Fees aren’t included.
+          Receive {money(hasReceivedAmount ? Number(draft.receivedAmount) : convert(draft.amount, draft.currency, oppositeCurrency, rate), oppositeCurrency)}
+          {" "}{hasReceivedAmount ? "using your entered received amount." : "at the current reference rate. Fees aren’t included."}
         </p>
       )}
       </fieldset>

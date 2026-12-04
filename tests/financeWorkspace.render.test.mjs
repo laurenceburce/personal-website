@@ -1473,6 +1473,117 @@ test("editing one payday savings row persists its exception and updates balances
   }
 });
 
+function completedConversionWorkspaceFixture() {
+  const date = "2026-11-06";
+  const rowId = `entry:convert:${date}`;
+  const base = fixture("plans", 0).snapshot.document.plans[0];
+  const entry = { id: "convert", date, description: "Convert to pesos", kind: "conversion", amount: 100,
+    receivedAmount: 6200, currency: "USD", fromAccountId: 1, toAccountId: 34,
+    recurrence: "payday", repeatUntil: "2026-11-20" };
+  const completion = { rowId, completedAt: `${date}T12:34:56.000Z` };
+  const receipts = [
+    { id: 101, accountId: 1, kind: "expense", amount: 100, currency: "USD", awaitingBankSync: true, transferAccountId: 34 },
+    { id: 102, accountId: 34, kind: "income", amount: 6311.11, currency: "PHP", manualPlannerSource: true, transferAccountId: 1 },
+  ].map((receipt) => ({ ...receipt, date, merchant: entry.description, category: "Transfer",
+    planId: base.id, planRowId: rowId, planGenerated: true, recordedInAccounts: true }));
+  const props = fixture("plans", 0, { bills: [], plans: [{ ...base, includeTransactions: true,
+    entries: [entry], completedRows: [completion] }] }, { balanceAsOf: date, transactions: receipts, accounts: [
+    { id: 1, name: "Checking", type: "checking", currency: "USD", isLinked: true, nativeCurrentBalance: 900 },
+    { id: 34, name: "RCBC", type: "savings", currency: "PHP", nativeCurrentBalance: 6311.11 },
+  ] });
+  props.today = date;
+  props.initialPlanActivity = { ...props.initialPlanActivity, transactions: receipts, balanceTransactions: receipts,
+    balanceHistoryFrom: base.startDate, balanceHistoryThrough: date, balanceHistoryComplete: true };
+  return { props, entry, completion, rowId };
+}
+
+test("editing a recorded recurring conversion saves its received amount for the stable occurrence and keeps it completed", async () => {
+  const { props, entry, completion, rowId } = completedConversionWorkspaceFixture();
+  const renderWorkspace = workspaceHarness(props);
+  const ledger = (tree) => findElement(tree, (node) => node.type?.name === "FinancePlannerTable");
+  let tree = renderWorkspace();
+  const original = ledger(tree).props.rows.find((row) => row.id === rowId);
+  assert.equal(original.kind, "conversion");
+  assert.equal(original.recurring, true);
+  assert.equal(original.completed, true);
+  assert.equal(original.completionSource, "plan");
+  assert.equal(original.recordedConversionAmount, 6311.11, "the actual received leg differs from the recurring default");
+  const renderedTable = restartTableHarness(ledger(tree).props);
+  const edit = findElement(renderedTable.render(), (node) => node.props?.["aria-label"] === "Edit this occurrence: Convert to pesos");
+  assert.ok(edit, "the completed coalesced conversion exposes its occurrence editor");
+  edit.props.onClick();
+  tree = renderWorkspace();
+  const form = findElement(tree, (node) => node.type?.name === "FinancePlanOccurrenceForm");
+  assert.ok(form);
+  assert.equal(form.props.row.id, rowId);
+  assert.equal(form.props.row.recordedConversionAmount, 6311.11);
+  assert.match(renderToStaticMarkup(createElement(form.type, form.props)), /value="6311\.11"/,
+    "the form prefills the current recorded receipt rather than the series default");
+  const originalFetch = globalThis.fetch;
+  let saved;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "/api/finance/planner");
+    assert.equal(options.method, "PUT");
+    saved = JSON.parse(options.body).document;
+    return { ok: true, json: async () => ({ ...props.snapshot, document: saved, revision: 2 }) };
+  };
+  try {
+    await form.props.onSave({ rowId, date: original.date, description: original.description, amount: 100, receivedAmount: 6400.25 });
+    assert.deepEqual(saved.plans[0].rowOverrides, [{ rowId, date: original.date, description: original.description, amount: 100, receivedAmount: 6400.25 }]);
+    assert.deepEqual(saved.plans[0].completedRows, [completion], "editing the receipt must retain its original completion marker");
+    assert.deepEqual(saved.plans[0].entries, [entry], "one received amount cannot rewrite the recurring default");
+    tree = renderWorkspace();
+    assert.equal(findElement(tree, (node) => node.type?.name === "FinancePlanOccurrenceForm"), null);
+    const rows = ledger(tree).props.rows;
+    const changed = rows.find((row) => row.id === rowId);
+    assert.ok(changed?.completed);
+    assert.equal(changed.receivedAmount, 6400.25);
+    const following = rows.find((row) => row.id === "entry:convert:2026-11-20");
+    assert.equal(following.receivedAmount, 6200);
+    assert.equal(following.isOverride, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("restoring a recorded recurring conversion removes only its occurrence override and retains the completion marker", async () => {
+  const { props, entry, completion, rowId } = completedConversionWorkspaceFixture();
+  props.snapshot.document.plans[0].rowOverrides = [{ rowId, date: props.today,
+    description: entry.description, amount: entry.amount, receivedAmount: 6400.25 }];
+  const renderWorkspace = workspaceHarness(props);
+  const ledger = (tree) => findElement(tree, (node) => node.type?.name === "FinancePlannerTable");
+  let tree = renderWorkspace();
+  const original = ledger(tree).props.rows.find((row) => row.id === rowId);
+  assert.equal(original.completed, true);
+  assert.equal(original.isOverride, true);
+  ledger(tree).props.onEditOccurrence(original);
+  tree = renderWorkspace();
+  const form = findElement(tree, (node) => node.type?.name === "FinancePlanOccurrenceForm");
+  assert.ok(form);
+  const originalFetch = globalThis.fetch;
+  let saved;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "/api/finance/planner");
+    assert.equal(options.method, "PUT");
+    saved = JSON.parse(options.body).document;
+    return { ok: true, json: async () => ({ ...props.snapshot, document: saved, revision: 2 }) };
+  };
+  try {
+    await form.props.onReset(form.props.row);
+    assert.deepEqual(saved.plans[0].rowOverrides, []);
+    assert.deepEqual(saved.plans[0].completedRows, [completion]);
+    assert.deepEqual(saved.plans[0].entries, [entry]);
+    const rows = ledger(renderWorkspace()).props.rows;
+    const restored = rows.find((row) => row.id === rowId);
+    assert.equal(restored.completed, true);
+    assert.equal(restored.isOverride, false);
+    assert.equal(restored.receivedAmount, 6200);
+    assert.equal(rows.find((row) => row.id === "entry:convert:2026-11-20").receivedAmount, 6200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("live analytics use real account balances independently of older percentage and flat planning amounts", () => {
   const base = fixture("plans", 0).snapshot.document.plans[0];
   const overrides = {

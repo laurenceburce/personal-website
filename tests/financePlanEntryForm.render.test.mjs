@@ -188,6 +188,49 @@ test("recurring transfers and conversions retain their account and currency cont
   assert.equal(form.saved().toAccountId, null);
 });
 
+test("conversion editor saves an actual received amount, preserves typed text, and clears it when currency changes", () => {
+  const entry = { id: "exchange", description: "Conversion", date: "2026-11-01", kind: "conversion", currency: "USD",
+    amount: 100, fromAccountId: 1, toAccountId: 2, recurrence: "monthly" };
+  const form = harness({ entry, rate: 60 });
+  let tree = form.render();
+  const received = (node, currency = "PHP") => find(field(node, `Amount received · ${currency}`), (child) => child.type?.name === "FinanceNumberInput");
+  assert.equal(received(tree).props.value, "");
+  received(tree).props.onChange({ target: { value: "5850." } });
+  tree = form.render({ rate: 65, entry: { ...entry, receivedAmount: 6000 } });
+  assert.equal(received(tree).props.value, "5850.");
+  assert.match(plain(renderToStaticMarkup(tree)), /Receive ₱5,850\.00 using your entered received amount/);
+  tree.props.onSubmit({ preventDefault() {} });
+  assert.equal(form.saved().receivedAmount, 5850);
+  assert.equal(form.saved().amount, 100);
+  input(tree, "Convert from", "select").props.onChange({ target: { value: "PHP" } });
+  tree = form.render();
+  assert.equal(received(tree, "USD").props.value, "");
+  tree.props.onSubmit({ preventDefault() {} });
+  assert.equal(Object.hasOwn(form.saved(), "receivedAmount"), false);
+});
+
+test("conversion entry received amount is optional and rejects invalid native amounts", () => {
+  const entry = { id: "exchange", description: "Conversion", date: "2026-11-01", kind: "conversion", currency: "PHP",
+    amount: 1000, receivedAmount: 16.25 };
+  for (const value of ["0", "-1", "Infinity", "1000000000"]) {
+    const form = harness({ entry, rate: 60 });
+    let tree = form.render();
+    const received = find(field(tree, "Amount received · USD"), (child) => child.type?.name === "FinanceNumberInput");
+    assert.equal(received.props.value, 16.25);
+    received.props.onChange({ target: { value } });
+    tree = form.render();
+    tree.props.onSubmit({ preventDefault() {} });
+    assert.equal(form.saved(), undefined);
+    assert.match(plain(renderToStaticMarkup(form.render())), /Enter a received amount greater than zero/);
+  }
+  const form = harness({ entry, rate: 60 });
+  let tree = form.render();
+  find(field(tree, "Amount received · USD"), (child) => child.type?.name === "FinanceNumberInput").props.onChange({ target: { value: "" } });
+  tree = form.render();
+  tree.props.onSubmit({ preventDefault() {} });
+  assert.equal(Object.hasOwn(form.saved(), "receivedAmount"), false);
+});
+
 const accountSelect = (tree, label) => find(field(tree, label), (node) => node.type?.name === "FinanceAccountSelect");
 const amountInput = (tree) => find(tree, (node) => node.type?.name === "FinanceNumberInput");
 const cardAccounts = [

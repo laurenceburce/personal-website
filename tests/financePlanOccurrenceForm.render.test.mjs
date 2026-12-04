@@ -122,11 +122,43 @@ test("editing and refreshing an occurrence preserves partial text and saves only
 
 test("restore button returns the overridden occurrence and respects saving state", () => {
   let reset;
-  const Component = load(filename, { ...require("react"), useState: (initial) => [initial(), () => {}] }).default;
+  const Component = load(filename, { ...require("react"), useState: (initial) => [typeof initial === "function" ? initial() : initial, () => {}] }).default;
   const overridden = { ...row, amount: 250, isOverride: true };
   const tree = Component({ row: overridden, plan, onSave() {}, onReset(value) { reset = value; }, busy: true });
   const button = find(tree, (node) => node.type === "button" && node.props.type === "button");
   assert.equal(button.props.disabled, true);
   button.props.onClick();
   assert.equal(reset, overridden);
+});
+
+test("conversion occurrence editor prefills actual receipt and saves or clears only its received amount", () => {
+  const states = [];
+  let cursor = 0, saved;
+  const Component = load(filename, { ...require("react"), useState(initial) {
+    const index = cursor++;
+    if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+    return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+  } }).default;
+  const conversion = { ...row, id: "entry:exchange:2026-11-06", source: "manual", kind: "conversion", recurring: true,
+    amount: 100, receivedAmount: 6000, recordedConversionAmount: 5850, recordedConversionCurrency: "PHP" };
+  const render = () => { cursor = 0; return Component({ row: conversion, plan, onSave(value) { saved = value; } }); };
+  const received = (tree) => find(tree, (node) => node.props?.label === "Amount received · PHP");
+  const amountInput = (tree) => find(received(tree), (node) => node.type?.name === "FinanceNumberInput");
+  let tree = render();
+  assert.equal(amountInput(tree).props.value, "5850");
+  amountInput(tree).props.onChange({ target: { value: "5875." } });
+  tree = render();
+  tree.props.onSubmit({ preventDefault() {} });
+  assert.equal(saved.rowId, conversion.id);
+  assert.equal(saved.receivedAmount, 5875);
+  assert.equal(saved.amount, 100);
+  for (const value of ["0", "-1", "Infinity", "1000000000"]) {
+    saved = undefined;
+    amountInput(tree).props.onChange({ target: { value } });
+    tree = render(); tree.props.onSubmit({ preventDefault() {} });
+    assert.equal(saved, undefined);
+  }
+  amountInput(tree).props.onChange({ target: { value: "" } });
+  tree = render(); tree.props.onSubmit({ preventDefault() {} });
+  assert.equal(saved.receivedAmount, null, "clearing an occurrence overrides a series amount with the reference estimate");
 });

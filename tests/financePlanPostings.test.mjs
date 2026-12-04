@@ -472,6 +472,103 @@ test("recorded conversion rates and live-card payment amounts freeze when first 
   assert.equal(store.rows().find((row) => row.source_plan_leg === "credit").amount, 500);
 });
 
+test("recorded conversions keep explicit native receipts through refreshes, corrections and reference-rate changes", async () => {
+  for (const currency of ["USD", "PHP"]) {
+    const outgoing = currency === "USD" ? 10 : 630;
+    const received = currency === "USD" ? 615.24 : 9.57;
+    const corrected = currency === "USD" ? 620.15 : 9.75;
+    const destination = currency === "USD" ? "PHP" : "USD";
+    const conversion = entry({ id: "convert", kind: "conversion", accountId: null, currency, amount: outgoing,
+      receivedAmount: received, fromAccountId: 1, toAccountId: 2 });
+    const document = planner([conversion]);
+    const store = ledger([manual(1, "checking", 1000, currency), manual(2, "savings", 5, destination)], document);
+    await store.refresh();
+    const firstIds = store.rows().map((row) => row.id);
+    assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [1000 - outgoing, Math.round((5 + received) * 100) / 100]);
+    assert.equal(store.rows().find((row) => row.kind === "income").amount, received);
+    store.setRate(70);
+    await store.refresh(); await store.refresh();
+    assert.equal(store.rows().find((row) => row.kind === "income").amount, received);
+    conversion.receivedAmount = corrected;
+    await store.refresh(); await store.refresh();
+    assert.deepEqual(store.rows().map((row) => row.id), firstIds);
+    assert.equal(store.rows().find((row) => row.kind === "income").amount, corrected);
+    assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [1000 - outgoing, Math.round((5 + corrected) * 100) / 100]);
+    conversion.receivedAmount = null;
+    await store.refresh();
+    const estimated = currency === "USD" ? 700 : 9;
+    assert.equal(store.rows().find((row) => row.kind === "income").amount, estimated);
+    store.setRate(80);
+    await store.refresh();
+    assert.equal(store.rows().find((row) => row.kind === "income").amount, estimated, "clearing the actual receipt freezes a new reference estimate when saved");
+    assert.deepEqual(store.rows().map((row) => row.id), firstIds);
+  }
+});
+
+test("recurring conversion receipt overrides affect only their recorded occurrence and null restores its estimate", async () => {
+  const conversion = entry({ id: "convert", date: "2026-11-17", recurrence: "daily", repeatUntil: "2026-11-19", kind: "conversion",
+    accountId: null, amount: 10, currency: "USD", receivedAmount: 615.24, fromAccountId: 1, toAccountId: 2 });
+  const document = planner([conversion], ["2026-11-17", today].map((date) => ({ rowId: `entry:convert:${date}`, completedAt: `${today}T12:00:00.000Z` })));
+  document.plans[0].rowOverrides = [{ rowId: `entry:convert:${today}`, date: today, description: "Actual receipt", amount: 20, receivedAmount: 1240.15 }];
+  const store = ledger([manual(1, "checking", 1000, "USD"), manual(2, "savings", 0)], document);
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().filter((row) => row.kind === "income").map((row) => [row.transaction_date, row.amount]), [
+    ["2026-11-17", 615.24], [today, 1240.15],
+  ]);
+  document.plans[0].rowOverrides[0].receivedAmount = null;
+  await store.refresh();
+  assert.deepEqual(store.rows().filter((row) => row.kind === "income").map((row) => [row.transaction_date, row.amount]), [
+    ["2026-11-17", 615.24], [today, 1160],
+  ]);
+});
+
+test("a linked conversion reconciles its explicit receipt once and imported native amounts survive expectation edits", async () => {
+  const conversion = entry({ id: "convert", kind: "conversion", accountId: null, amount: 10, currency: "USD",
+    receivedAmount: 615.24, fromAccountId: 1, toAccountId: 2 });
+  const document = planner([conversion]);
+  const store = ledger([{ ...bank(1, 90), currency: "USD" }, bank(2, 615.24)], document);
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().map((row) => [row.kind, row.amount, row.plan_provisional]), [["expense", 10, 1], ["income", 615.24, 1]]);
+  const imported = [{ id: 900, account_id: 1, kind: "expense", amount: 10, currency: "USD" },
+    { id: 901, account_id: 2, kind: "income", amount: 615.24, currency: "PHP" }].map((row) => ({ ...row,
+      transaction_date: today, merchant: "Bank conversion", category: "Transfer", external_provider: "plaid", external_transaction_id: `conversion-${row.id}` }));
+  imported.forEach(store.add);
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().map((row) => row.id), [900, 901]);
+  assert.ok(store.rows().every((row) => !row.plan_provisional));
+  conversion.receivedAmount = 999;
+  conversion.amount = 20;
+  store.setRate(80);
+  await store.refresh(); await store.refresh();
+  assert.equal(store.rows().length, 2, "editing an expectation cannot add another deposit beside its bank receipt");
+  for (const row of store.rows()) {
+    const original = imported.find((item) => item.id === row.id);
+    for (const key of Object.keys(original)) assert.deepEqual(row[key], original[key], `imported ${key} stays authoritative`);
+  }
+  assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [90, 615.24]);
+});
+
+test("an imported conversion debit can retain its bank fact while the manual destination receipt is corrected once", async () => {
+  const conversion = entry({ id: "convert", kind: "conversion", accountId: null, amount: 10, currency: "USD",
+    receivedAmount: 615.24, fromAccountId: 1, toAccountId: 2 });
+  const document = livePlanner([conversion], [completion("convert")]);
+  const store = ledger([{ ...bank(1, 90), currency: "USD" }, manual(2, "savings", 0)], document);
+  await store.refresh();
+  const creditId = store.rows().find((row) => row.kind === "income").id;
+  const imported = { id: 900, transaction_date: today, account_id: 1, kind: "expense", amount: 10, currency: "USD",
+    merchant: "Bank conversion", category: "Transfer", external_provider: "plaid", external_transaction_id: "conversion-debit" };
+  store.add(imported);
+  await store.refresh();
+  conversion.receivedAmount = 620.15;
+  store.setRate(80);
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [90, 620.15]);
+  assert.equal(store.rows().length, 2);
+  assert.equal(store.rows().find((row) => row.kind === "income").id, creditId);
+  assert.equal(store.rows().find((row) => row.kind === "income").amount, 620.15);
+  for (const key of Object.keys(imported)) assert.deepEqual(store.rows().find((row) => row.id === imported.id)[key], imported[key]);
+});
+
 test("future and uncompleted rows stay forecasts; only a completed recurring occurrence becomes recorded", () => {
   const rows = [entry({ id: "future", date: "2027-01-01" }), entry({ id: "unpaid" }),
     entry({ id: "daily", recurrence: "daily", repeatUntil: "2026-11-20" })];

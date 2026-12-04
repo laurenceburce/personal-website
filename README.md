@@ -272,6 +272,12 @@ additional schedule and savings-target columns.
   show **Awaiting bank match** with their running balances until a unique bank
   transaction replaces each recorded movement. Reopening an unmatched occurrence
   removes its provisional movements; imported bank transactions remain intact.
+  Conversion rows support **Amount received** in the destination currency. Use
+  the row's **Edit** action to enter its actual exchanged amount; recurring rows
+  keep this change on that occurrence. Leave the field blank to use the reference
+  rate, or use **Edit recurring entry** to change the series default. Editing a
+  completed conversion preserves its completion and updates its recorded manual
+  movements while imported bank amounts remain authoritative.
   If a received salary is already in the bank balance but its transaction has not
   arrived in the feed, use **Record receipt** on that salary occurrence. This keeps
   the deposit on its actual date, restores earlier balances, and prevents the same

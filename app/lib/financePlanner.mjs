@@ -113,6 +113,14 @@ export function convert(value, from, to, rate) {
   );
 }
 
+/** A conversion can record its native receipt instead of a reference-rate estimate. */
+export function conversionReceivedAmount(row, rate) {
+  const received = Number(row.receivedAmount);
+  return row.receivedAmount != null && Number.isFinite(received) && received > 0
+    ? roundMoney(received)
+    : convert(row.amount, row.currency, row.currency === "USD" ? "PHP" : "USD", rate);
+}
+
 export function billDueDays(bill) {
   if (bill.cadence === "payday") return [];
   const source =
@@ -1153,7 +1161,7 @@ function planTransferLegs(row, rate) {
     // A planner-default conversion can track just one native account. Match
     // that known leg without inventing an account for its other currency.
     add(row.fromAccountId, -row.amount, row.currency);
-    add(row.toAccountId, convert(row.amount, row.currency, opposite, rate), opposite);
+    add(row.toAccountId, conversionReceivedAmount(row, rate), opposite);
   } else if (row.kind === "transfer") {
     if (!pair(row.fromAccountId, row.toAccountId, row.amount, row.currency)) return [];
   }
@@ -1432,6 +1440,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
       originalDate: row.date,
       originalDescription: row.description,
       originalAmount: row.amount,
+      ...(row.kind === "conversion" ? { originalReceivedAmount: row.receivedAmount ?? null } : {}),
     };
     if (!override) return { ...row, ...metadata };
     return {
@@ -1439,6 +1448,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
       ...metadata,
       date: override.date,
       description: override.description,
+      ...(row.kind === "conversion" && Object.hasOwn(override, "receivedAmount") ? { receivedAmount: override.receivedAmount } : {}),
       ...nativeFlow(override.amount, row.currency, row.kind),
     };
   };
@@ -1495,8 +1505,8 @@ export function buildPlanRows(plan, document, rate, options = {}) {
     }
     if (entry.kind === "conversion") {
       if (entry.currency === "PHP")
-        flow.usd = convert(entry.amount, "PHP", "USD", rate);
-      else flow.php = convert(entry.amount, "USD", "PHP", rate);
+        flow.usd = conversionReceivedAmount(entry, rate);
+      else flow.php = conversionReceivedAmount(entry, rate);
     }
     return flow;
   };
@@ -1546,6 +1556,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
         fromAccountId: entry.fromAccountId ?? (entry.kind === "conversion" ? linkedAccount("available", entry.currency) : null),
         toAccountId: entry.toAccountId ?? (entry.kind === "conversion" ? linkedAccount("available", entry.currency === "USD" ? "PHP" : "USD") : null),
         ...(entry.amountMode === "cardBalance" ? { amountMode: "cardBalance" } : {}),
+        ...(entry.kind === "conversion" && entry.receivedAmount != null ? { receivedAmount: entry.receivedAmount } : {}),
         ...(entry.scheduledRowId ? { scheduledRowId: entry.scheduledRowId } : {}),
         ...(recurring ? { recurring: true, recurrence: entry.recurrence } : {}),
         ...entryFlow(entry),

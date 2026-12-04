@@ -1365,6 +1365,18 @@ test("record and editable recurring actions pass the original row and entry with
   assert.deepEqual(payCalls, [payment]);
 });
 
+test("editing a completed one-time conversion prefills its recorded received amount without changing the saved entry", () => {
+  const entry = { id: "conversion", kind: "conversion", amount: 100, currency: "USD", date: today,
+    description: "Conversion", fromAccountId: 1, toAccountId: 34, recurrence: "once" };
+  const conversion = row({ id: "entry:conversion", entryId: entry.id, source: "manual", kind: "conversion", description: "Conversion",
+    completed: true, completionSource: "plan", recordedConversionAmount: 5850, recordedConversionCurrency: "PHP" });
+  let edited;
+  const tree = harness({ rows: [conversion], plan: { ...plan, entries: [entry] }, onEdit(value) { edited = value; } })();
+  find(tree, (node) => node.props?.["aria-label"] === "Edit Conversion").props.onClick();
+  assert.deepEqual(edited, { ...entry, receivedAmount: 5850 });
+  assert.equal(Object.hasOwn(entry, "receivedAmount"), false);
+});
+
 test("bank matched rows cannot reopen and busy financial controls cannot invoke handlers", () => {
   const calls = [];
   const actual = row({ source: "transaction", completed: true, completionSource: "transaction" });

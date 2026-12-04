@@ -666,6 +666,8 @@ export default function FinancePlannerTable({
           const dayIndex = dayRows.findIndex((item) => String(item.id) === String(row.id));
           const canReorder = onMoveRow && !row.isOpeningBalance && dayRows.length > 1;
           const manualEntry = (row.source === "manual" || row.planGenerated) && plan.entries?.find((entry) => entry.id === row.entryId);
+          const entryToEdit = manualEntry?.kind === "conversion" && (!manualEntry.recurrence || manualEntry.recurrence === "once") && row.recordedConversionAmount > 0
+            ? { ...manualEntry, receivedAmount: row.recordedConversionAmount } : manualEntry;
           const editableOccurrence = row.editable && (["salary", "bill", "allocation", "reserve"].includes(row.source) || (row.source === "manual" && row.recurring));
           const canRecord = !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && onRecord && (['salary', 'bill', 'creditCardDue'].includes(row.source) ||
             (row.source === "manual" && row.kind === "transfer" && row.amountMode === "cardBalance"));
@@ -697,7 +699,7 @@ export default function FinancePlannerTable({
                   {row.kind === "income" ? "Record receipt" : "Record payment"}</button>}
                   {canEdit && <button type="button" disabled={busy || !(editableOccurrence ? onEditOccurrence : onEdit)}
                     aria-label={editableOccurrence ? `Edit this occurrence: ${description}` : `Edit ${description}`}
-                    onClick={() => { if (!busy) editableOccurrence ? onEditOccurrence?.(row) : onEdit?.(manualEntry); }}>Edit</button>}
+                    onClick={() => { if (!busy) editableOccurrence ? onEditOccurrence?.(row) : onEdit?.(entryToEdit); }}>Edit</button>}
                   {manualEntry && row.recurring && <button type="button" disabled={busy || !onEdit} onClick={() => !busy && onEdit?.(manualEntry)}>Edit recurring entry</button>}
                   {canToggle && <button type="button" disabled={busy}
                     aria-label={`${recorded(row, today) ? "Reopen" : "Mark done:"} ${description}`}

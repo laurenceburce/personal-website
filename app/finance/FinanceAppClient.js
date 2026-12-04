@@ -1312,9 +1312,11 @@ export default function FinanceAppClient({
         ),
         changes,
       ],
-      completedRows: (target.completedRows || []).filter(
-        (item) => item.rowId !== override.rowId,
-      ).concat(recordNow ? [{ rowId: override.rowId, completedAt: new Date().toISOString() }] : []),
+      completedRows: modal?.row?.kind === "conversion" && !recordNow
+        ? target.completedRows || []
+        : (target.completedRows || []).filter(
+          (item) => item.rowId !== override.rowId,
+        ).concat(recordNow ? [{ rowId: override.rowId, completedAt: new Date().toISOString() }] : []),
     });
   }
 
@@ -1328,7 +1330,7 @@ export default function FinanceAppClient({
       rowOverrides: (target.rowOverrides || []).filter(
         (item) => item.rowId !== row.id,
       ),
-      completedRows: (target.completedRows || []).filter(
+      completedRows: row.kind === "conversion" ? target.completedRows || [] : (target.completedRows || []).filter(
         (item) => item.rowId !== row.id,
       ),
     });

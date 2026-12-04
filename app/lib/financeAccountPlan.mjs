@@ -1,6 +1,7 @@
 import {
   buildPlanRows,
   convert,
+  conversionReceivedAmount,
   getAnnualReserveOpening,
   getPlanOpening,
   getSummary,
@@ -516,7 +517,8 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
         ),
         movement(
           row.toAccountId ?? linkedId("available", destinationCurrency),
-          convert(row.amount, currency, destinationCurrency, rate),
+          row.recordedConversionCurrency === destinationCurrency && row.recordedConversionAmount > 0
+            ? row.recordedConversionAmount : conversionReceivedAmount(row, rate),
           destinationCurrency,
           "conversion",
           row.description,

@@ -93,6 +93,12 @@ function amount(value, label, signed = false) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function receivedAmount(value, label) {
+  const clean = amount(value, label);
+  if (clean <= 0) throw plannerError(`${label} must be a positive amount below one billion.`);
+  return clean;
+}
+
 function oneOf(value, allowed, label) {
   if (!allowed.includes(value)) throw plannerError(`${label} is invalid.`);
   return value;
@@ -279,6 +285,9 @@ function planEntries(value, startDate, endDate, salary, continuous = false) {
       fromAccountId,
       toAccountId,
       amount: amount(entry.amount, "Entry amount"),
+      ...(kind === "conversion" && entry.receivedAmount != null &&
+        !(typeof entry.receivedAmount === "string" && !entry.receivedAmount.trim())
+        ? { receivedAmount: receivedAmount(entry.receivedAmount, "Entry received amount") } : {}),
       currency: oneOf(entry.currency, ["USD", "PHP"], "Entry currency"),
     };
   });
@@ -292,11 +301,12 @@ function planEntries(value, startDate, endDate, salary, continuous = false) {
   return entries;
 }
 
-function rowOverrides(value, startDate, endDate) {
+function rowOverrides(value, startDate, endDate, entries) {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 10000)
     throw plannerError("A plan can contain at most 10000 row overrides.");
   const seen = new Set();
+  const conversions = new Set(entries.filter((entry) => entry.kind === "conversion").map((entry) => entry.id));
   return value.map((row) => {
     object(row, "Plan row override");
     const rowId = text(row.rowId, "Overridden row ID", 240);
@@ -313,6 +323,8 @@ function rowOverrides(value, startDate, endDate) {
       date: overrideDate,
       description: text(row.description, "Overridden row description", 160),
       amount: amount(row.amount, "Overridden row amount"),
+      ...(rowId.startsWith("entry:") && conversions.has(rowId.split(":")[1]) && row.receivedAmount !== undefined
+        ? { receivedAmount: row.receivedAmount === null ? null : receivedAmount(row.receivedAmount, "Overridden received amount") } : {}),
     };
   });
 }
@@ -510,6 +522,7 @@ export function validateFinancePlanner(value) {
           "Plan dates must be in order and no more than two years apart.",
         );
       }
+      const entries = planEntries(plan.entries, startDate, endDate, salary, continuous);
       return {
         name: text(plan.name, "Plan name", 120),
         ...(plan.continuous === undefined ? {} : { continuous }),
@@ -523,7 +536,7 @@ export function validateFinancePlanner(value) {
         startingAccounts: startingAccounts(plan.startingAccounts),
         ...(plan.accountLinks === undefined ? {} : { accountLinks: planAccountLinks(plan.accountLinks) }),
         completedRows: completedRows(plan.completedRows),
-        rowOverrides: rowOverrides(plan.rowOverrides, startDate, endDate),
+        rowOverrides: rowOverrides(plan.rowOverrides, startDate, endDate, entries),
         rowOrder: planRowOrder(plan.rowOrder),
         openingReserveUsd: amount(
           plan.openingReserveUsd === undefined ? 0 : plan.openingReserveUsd,
@@ -549,7 +562,7 @@ export function validateFinancePlanner(value) {
           plan.includeAnnualReserve === undefined
             ? true
             : boolean(plan.includeAnnualReserve, "Include annual reserves"),
-        entries: planEntries(plan.entries, startDate, endDate, salary, continuous),
+        entries,
       };
     }),
   };

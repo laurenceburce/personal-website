@@ -1,4 +1,4 @@
-import { addDays, buildPlanRows, convert, entryOccurrences, forecastMatchesTransaction, localDate, roundMoney } from "./financePlanner.mjs";
+import { addDays, buildPlanRows, conversionReceivedAmount, entryOccurrences, forecastMatchesTransaction, localDate, roundMoney } from "./financePlanner.mjs";
 import { buildAccountPlan } from "./financeAccountPlan.mjs";
 import { mapFinanceActivityAccount } from "./financeActivity.mjs";
 import { orderPlanRows } from "./financePlanRowOrder.mjs";
@@ -206,6 +206,8 @@ export function financePlanPostingSpecs(document, accounts, existing = [], { tod
           ? target.currency !== (row.kind === "conversion" ? row.currency === "USD" ? "PHP" : "USD" : row.currency) : !partialConversion))) continue;
         const signature = [row.kind, Number(row.accountId) || null, Number(row.fromAccountId) || null,
           Number(row.toAccountId) || null, row.date, money(row.amount), row.currency, row.amountMode || "fixed"];
+        if (row.kind === "conversion" && row.receivedAmount != null && Number(row.receivedAmount) > 0)
+          signature.push(money(row.receivedAmount));
         const old = prior.get(keyFor(plan.id, rowId, transfer ? "debit" : "single")) ||
           (transfer ? prior.get(keyFor(plan.id, rowId, "credit")) : null);
         const frozen = same(old?.signature, signature);
@@ -245,7 +247,8 @@ export function financePlanPostingSpecs(document, accounts, existing = [], { tod
         };
         if (transfer) {
           append("debit", source, "expense", amount, target);
-          append("credit", target, "income", row.kind === "conversion" && target ? convert(amount, row.currency, target.currency, recordedRate) : amount, source);
+          append("credit", target, "income", row.kind === "conversion" && target
+            ? conversionReceivedAmount({ ...row, amount }, recordedRate) : amount, source);
         } else append("single", source, row.kind, amount, null);
     }
   }
@@ -561,7 +564,10 @@ export async function synchronizeFinancePlanPostings(connection, document, { tod
   for (const spec of linkedSpecs) {
     const key = keyFor(spec.planId, spec.rowId, spec.leg);
     const reference = pendingReferences.get(key);
-    const sameSignature = (row) => !row.source_plan_id || same(parse(row.plan_record_json).signature, spec.signature);
+    // An owned posted conversion keeps the bank's native amount when its
+    // expected receipt is edited; it cannot become another provisional leg.
+    const sameSignature = (row) => !row.source_plan_id || same(parse(row.plan_record_json).signature, spec.signature) ||
+      (!row.pending && spec.signature?.[0] === "conversion" && parse(row.plan_record_json).signature?.[0] === "conversion");
     const native = candidates.filter((row) => Number(row.account_id) === spec.accountId && row.kind === spec.kind &&
       row.currency === spec.currency && Number(row.amount) > 0 &&
       (!row.source_plan_id || keyFor(row.source_plan_id, row.source_plan_row_id, row.source_plan_leg) === key));

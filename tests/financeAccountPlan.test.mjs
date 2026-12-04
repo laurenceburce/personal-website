@@ -161,6 +161,75 @@ test("recurring transfers preserve native assets and posted legs replace only on
   assert.equal(projection.rows.filter((row) => row.source === "manual" && row.accountMovements.length === 0).length, 1);
 });
 
+test("explicit conversion receipts drive native projections in either direction independently of the reference rate", () => {
+  const date = "2026-11-20";
+  for (const currency of ["USD", "PHP"]) for (const rate of [58, 70]) {
+    const source = currency === "USD" ? 1 : 2;
+    const target = source === 1 ? 2 : 1;
+    const outgoing = currency === "USD" ? 10 : 630;
+    const received = currency === "USD" ? 615.24 : 9.57;
+    const conversionAccounts = [{ id: 1, type: "checking", currency: "USD", nativeCurrentBalance: 100 },
+      { id: 2, type: "checking", currency: "PHP", nativeCurrentBalance: 1000 }];
+    const conversionPlan = { id: "explicit-conversion", startDate: date, endDate: date, balanceMode: "live",
+      includeIncome: false, includeAllocations: false, includeAnnualReserve: false,
+      entries: [{ id: "convert", date, kind: "conversion", description: "Convert funds", amount: outgoing,
+        currency, receivedAmount: received, fromAccountId: source, toAccountId: target }] };
+    const result = buildAccountPlan(conversionPlan, { salary: {}, bills: [], allocations: [] }, rate,
+      { accounts: conversionAccounts, today: "2026-11-18" });
+    assert.equal(result.rows.length, 1);
+    assert.deepEqual(result.rows[0].accountMovements.map((move) => [move.accountId, move.amount]), [[source, -outgoing], [target, received]]);
+    assert.deepEqual([result.rows[0].usd, result.rows[0].php], currency === "USD" ? [-10, 615.24] : [9.57, -630]);
+    assert.deepEqual(result.accounts.map((account) => account.endingBalance), currency === "USD" ? [90, 1615.24] : [109.57, 370]);
+  }
+});
+
+test("recurring conversions inherit a native receipt and allow one occurrence to clear or replace it", () => {
+  const conversionAccounts = [{ id: 1, type: "checking", currency: "USD", nativeCurrentBalance: 100 },
+    { id: 2, type: "checking", currency: "PHP", nativeCurrentBalance: 0 }];
+  const conversionPlan = { id: "recurring-explicit-conversion", startDate: "2026-11-18", endDate: "2026-11-20", balanceMode: "live",
+    includeIncome: false, includeAllocations: false, includeAnnualReserve: false,
+    entries: [{ id: "convert", date: "2026-11-18", kind: "conversion", description: "Convert funds", amount: 10,
+      currency: "USD", receivedAmount: 615.24, fromAccountId: 1, toAccountId: 2, recurrence: "daily", repeatUntil: "2026-11-20" }],
+    rowOverrides: [{ rowId: "entry:convert:2026-11-19", date: "2026-11-19", description: "Reference estimate", amount: 20, receivedAmount: null },
+      { rowId: "entry:convert:2026-11-20", date: "2026-11-20", description: "Actual receipt", amount: 30, receivedAmount: 1777.70 }] };
+  const before = structuredClone(conversionPlan);
+  const result = buildAccountPlan(conversionPlan, { salary: {}, bills: [], allocations: [] }, 63,
+    { accounts: conversionAccounts, today: "2026-11-18" });
+  assert.deepEqual(result.rows.map((row) => [row.amount, row.receivedAmount, row.php]), [[10, 615.24, 615.24], [20, null, 1260], [30, 1777.70, 1777.70]]);
+  assert.deepEqual(result.rows.filter((row) => row.isOverride).map((row) => row.originalReceivedAmount), [615.24, 615.24]);
+  assert.deepEqual(result.accounts.map((account) => account.endingBalance), [40, 3652.94]);
+  assert.deepEqual(conversionPlan, before);
+});
+
+test("a conversion matches its explicit native receipt and retains an owned bank amount after an expectation edit", () => {
+  const date = "2026-11-18";
+  const conversionAccounts = [{ id: 1, type: "checking", currency: "USD", nativeCurrentBalance: 90, isLinked: true },
+    { id: 2, type: "checking", currency: "PHP", nativeCurrentBalance: 615.24, isLinked: true }];
+  const conversionPlan = { id: "bank-conversion", startDate: date, endDate: date, balanceMode: "live",
+    accountLinks: { availableUsdAccountId: 1, availablePhpAccountId: 2 },
+    includeTransactions: true, includeIncome: false, includeAllocations: false, includeAnnualReserve: false,
+    entries: [{ id: "convert", date, kind: "conversion", description: "Convert funds", amount: 10,
+      currency: "USD", receivedAmount: 615.24, fromAccountId: 1, toAccountId: 2 }] };
+  const transactions = [{ id: 101, accountId: 1, kind: "expense", amount: 10, currency: "USD" },
+    { id: 102, accountId: 2, kind: "income", amount: 615.24, currency: "PHP" }].map((row) => ({ ...row,
+      date, provider: "plaid", merchant: "Bank exchange", category: "Transfer" }));
+  const document = { salary: {}, bills: [], allocations: [] };
+  const matched = buildAccountPlan(conversionPlan, document, 70, { accounts: conversionAccounts, transactions, today: date });
+  assert.equal(matched.rows.length, 1);
+  assert.equal(matched.rows[0].completed, true);
+  assert.equal(matched.rows[0].recordedConversionAmount, 615.24, "matching uses the explicit receipt instead of the 700 reference estimate");
+  assert.deepEqual(matched.accounts.map((account) => account.endingBalance), [90, 615.24]);
+
+  conversionPlan.entries[0].amount = 20;
+  conversionPlan.entries[0].receivedAmount = 999;
+  const owned = transactions.map((transaction) => ({ ...transaction, planId: conversionPlan.id, planRowId: "entry:convert", planGenerated: false }));
+  const recorded = buildAccountPlan(conversionPlan, document, 80, { accounts: conversionAccounts, transactions: owned, today: date });
+  assert.equal(recorded.rows.length, 1);
+  assert.deepEqual([recorded.rows[0].usd, recorded.rows[0].php], [-10, 615.24]);
+  assert.deepEqual(recorded.accounts.map((account) => account.endingBalance), [90, 615.24]);
+  assert.ok(recorded.rows[0].accountMovements.every((move) => move.kind === "recorded"));
+});
+
 test("recurring currency conversions and a single amount override project exact native balances", () => {
   const conversionAccounts = [
     { id: 1, name: "USD", type: "checking", currency: "USD", nativeCurrentBalance: 1000 },

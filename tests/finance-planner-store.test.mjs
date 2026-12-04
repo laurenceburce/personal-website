@@ -239,13 +239,20 @@ test("legacy migration retries a revision race in a consistent transaction and s
   const edited = structuredClone(migrated.document);
   edited.plans[1].accountOpeningBalances = [];
   edited.plans[1].name = "Renamed";
+  edited.plans[1].entries[0].receivedAmount = 19_000.126;
+  edited.plans[1].rowOverrides = [{ rowId: "entry:conversion-1", date: "2026-11-06",
+    description: "Actual conversion", amount: 333.09, receivedAmount: 19_100.126 }];
   account.current_balance = "999.00";
   const saved = await saveFinancePlanner(edited, migrated.revision);
   assert.equal(saved.revision, 4);
   assert.deepEqual(saved.document.plans[1].accountOpeningBalances, [{ accountId: 1, balance: 200 }]);
+  assert.equal(saved.document.plans[1].entries[0].receivedAmount, 19_000.13);
+  assert.equal(saved.document.plans[1].rowOverrides[0].receivedAmount, 19_100.13);
   assert.deepEqual(lifecycle.slice(-3), ["begin", "commit", "release"]);
   const stable = await getFinancePlanner();
   assert.equal(stable.revision, saved.revision, "a repeated load does not rewrite the same primary migration");
+  assert.equal(stable.document.plans[1].entries[0].receivedAmount, 19_000.13);
+  assert.equal(stable.document.plans[1].rowOverrides[0].receivedAmount, 19_100.13);
   assert.equal(stored.document, JSON.stringify(saved.document));
   const raw = JSON.parse(stored.document);
   delete raw.plans[0].includeTransactions;
@@ -980,6 +987,72 @@ test("round trips annual installments, savings and two-currency conversion entri
       toAccountId: null,
     })),
   );
+});
+
+test("conversion received amounts round trip as native destination money in either direction", () => {
+  const planner = document();
+  Object.assign(planner.plans[0].entries[0], { receivedAmount: 19_000.126, fromAccountId: 1, toAccountId: 2 });
+  planner.plans[0].entries.push({ id: "reverse", date: "2026-11-07", description: "Convert back", kind: "conversion",
+    amount: 5800, currency: "PHP", receivedAmount: 99.125, fromAccountId: 2, toAccountId: 1 });
+  const before = structuredClone(planner);
+  const clean = validateFinancePlanner(planner);
+  assert.deepEqual(clean.plans[0].entries.map((entry) => entry.receivedAmount), [19_000.13, 99.13]);
+  const accounts = [{ id: 1, currency: "USD", type: "checking" }, { id: 2, currency: "PHP", type: "savings" }];
+  assert.deepEqual(validateFinancePlannerAccounts(clean, accounts), [1, 2]);
+  assert.throws(() => validateFinancePlannerAccounts(clean, [{ ...accounts[0], currency: "PHP" }, accounts[1]]), /From account currency/);
+  assert.throws(() => validateFinancePlannerAccounts(clean, [accounts[0], { ...accounts[1], currency: "USD" }]), /To account currency/);
+  assert.throws(() => validateFinancePlannerAccounts(clean, [accounts[0]]), /unavailable/);
+  assert.deepEqual(validateFinancePlanner(JSON.parse(JSON.stringify(clean))), clean);
+  assert.deepEqual(planner, before);
+  planner.plans[0].entries[0].receivedAmount = 999_999_999;
+  assert.equal(validateFinancePlanner(planner).plans[0].entries[0].receivedAmount, 999_999_999);
+});
+
+test("blank conversion received amounts keep rate estimates and other entry kinds discard the field", () => {
+  for (const receivedAmount of [undefined, null, "", "   "]) {
+    const planner = document();
+    planner.plans[0].entries[0].receivedAmount = receivedAmount;
+    assert.equal(Object.hasOwn(validateFinancePlanner(planner).plans[0].entries[0], "receivedAmount"), false);
+  }
+  for (const kind of ["income", "expense", "transfer"]) {
+    const planner = document();
+    Object.assign(planner.plans[0].entries[0], { kind, fromAccountId: 1, toAccountId: 2, receivedAmount: "irrelevant" });
+    assert.equal(Object.hasOwn(validateFinancePlanner(planner).plans[0].entries[0], "receivedAmount"), false);
+  }
+});
+
+test("received amounts reject invalid or rounded-zero money on conversion entries and overrides", () => {
+  for (const receivedAmount of [0, -1, Infinity, NaN, "123", false, {}, [], 1_000_000_000, 0.001]) {
+    const planner = document();
+    planner.plans[0].entries[0].receivedAmount = receivedAmount;
+    assert.throws(() => validateFinancePlanner(planner), (error) => error.status === 400 && /received amount/.test(error.message));
+    delete planner.plans[0].entries[0].receivedAmount;
+    planner.plans[0].rowOverrides = [{ rowId: "entry:conversion-1", date: "2026-11-06", description: "Actual conversion",
+      amount: 333.09, receivedAmount }];
+    assert.throws(() => validateFinancePlanner(planner), (error) => error.status === 400 && /received amount/.test(error.message));
+  }
+});
+
+test("conversion occurrence overrides preserve inherit, actual receipt, and explicit estimate reset", () => {
+  const planner = document();
+  Object.assign(planner.plans[0].entries[0], { recurrence: "daily", repeatUntil: "2026-11-08", receivedAmount: 19_000 });
+  planner.plans[0].rowOverrides = [
+    { rowId: "entry:conversion-1:2026-11-06", date: "2026-11-06", description: "Inherit actual receipt", amount: 333.09 },
+    { rowId: "entry:conversion-1:2026-11-07", date: "2026-11-07", description: "Different actual receipt", amount: 200, receivedAmount: 11_500.126 },
+    { rowId: "entry:conversion-1:2026-11-08", date: "2026-11-08", description: "Estimate this occurrence", amount: 100, receivedAmount: null },
+    { rowId: "salary:2026-11-06", date: "2026-11-06", description: "Salary", amount: 1000, receivedAmount: "irrelevant" },
+  ];
+  const clean = validateFinancePlanner(planner);
+  assert.equal(clean.plans[0].entries[0].receivedAmount, 19_000);
+  const overrides = clean.plans[0].rowOverrides;
+  assert.equal(Object.hasOwn(overrides[0], "receivedAmount"), false, "an absent override inherits the conversion entry's receipt");
+  assert.equal(overrides[1].receivedAmount, 11_500.13);
+  assert.equal(overrides[2].receivedAmount, null, "an explicit reset survives JSON storage and validation");
+  assert.equal(Object.hasOwn(overrides[3], "receivedAmount"), false);
+  assert.deepEqual(validateFinancePlanner(JSON.parse(JSON.stringify(clean))), clean);
+  planner.plans[0].entries[0].kind = "income";
+  assert.ok(validateFinancePlanner(planner).plans[0].rowOverrides.every((row) => !Object.hasOwn(row, "receivedAmount")),
+    "changing an entry kind clears conversion-only override amounts");
 });
 
 test("recurring plan entries persist schedules, optional end dates and native account links", () => {

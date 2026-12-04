@@ -28,7 +28,10 @@ export default function FinancePlanOccurrenceForm({
     date: row.date,
     description: row.description,
     amount: String(row.overrideRequestedAmount ?? row.grossAmount ?? row.amount ?? 0),
+    receivedAmount: String(row.recordedConversionAmount ?? row.receivedAmount ?? ""),
   }));
+  const [error, setError] = useState("");
+  const destinationCurrency = row.currency === "USD" ? "PHP" : "USD";
   const set = (field, value) =>
     setDraft((current) => ({ ...current, [field]: value }));
   return (
@@ -37,11 +40,16 @@ export default function FinancePlanOccurrenceForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || disabled) return;
+        const received = String(draft.receivedAmount).trim();
+        if (row.kind === "conversion" && received && (!Number.isFinite(Number(received)) || Number(received) <= 0 || Number(received) > 999999999))
+          return setError("Enter a received amount greater than zero, or leave it blank to use the reference rate.");
+        setError("");
         onSave({
           rowId: row.id,
           date: draft.date,
           description: draft.description.trim(),
           amount: Number(draft.amount),
+          ...(row.kind === "conversion" ? { receivedAmount: received ? Number(received) : null } : {}),
           ...(recording ? { recordNow: true } : {}),
         });
       }}
@@ -90,6 +98,12 @@ export default function FinancePlanOccurrenceForm({
           />
         </Field>
       </div>
+      {row.kind === "conversion" && <Field label={`Amount received · ${destinationCurrency}`}
+        hint="Enter the actual amount received for this conversion. Leave blank to use the reference rate.">
+        <FinanceNumberInput min="0.01" max="999999999" step="0.01" value={draft.receivedAmount}
+          placeholder="Use reference rate" onChange={(event) => set("receivedAmount", event.target.value)}/>
+      </Field>}
+      {error && <p className="fp-alert fp-alert-error" role="alert">{error}</p>}
       <p className="fp-inline-note">
         Recurring default: {row.originalDescription || row.description} ·{" "}
         {money(row.originalAmount ?? row.grossAmount ?? row.amount, row.currency)}{" "}
