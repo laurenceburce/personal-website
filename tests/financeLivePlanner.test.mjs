@@ -470,6 +470,88 @@ test("recorded bank and manual card rows exclude forecasts while later projectio
   assert.equal(summary.debt.USD.projected, 250);
 });
 
+test("table running snapshots carry earlier plans across today's recorded rows without replaying a posted conversion leg", () => {
+  const date = "2026-11-20";
+  const accounts = [account(1, "checking", 1000), account(2, "savings", 50), account(3, "savings", 100),
+    account(4, "credit", 20), account(5, "checking", 5000, "PHP"), account(6, "credit", 110, "PHP")];
+  const history = [
+    { id: 1, date, accountId: 5, kind: "income", amount: 2000, currency: "PHP" },
+    { id: 2, date, accountId: 5, kind: "expense", amount: 3000, currency: "PHP" },
+    { id: 3, date, accountId: 6, kind: "expense", amount: 10, currency: "PHP" },
+  ];
+  const rows = [
+    flow("salary", date, [movement(1, 100)], { kind: "income" }),
+    flow("conversion", date, [movement(1, -50)], { kind: "conversion", matchedTransactionIds: [1],
+      recordedTransactions: [{ transactionId: 1, accountId: 5, date }], completed: false }),
+    flow("reserve", date, [movement(1, -10), movement(3, 10)], { kind: "transfer" }),
+    flow("savings", date, [movement(1, -50), movement(2, 50)], { kind: "transfer" }),
+    flow("card-charge", date, [movement(4, -5, "USD", { balanceDelta: 5 })]),
+    flow("carried-card-due", date, [movement(5, -40, "PHP"), movement(6, 40, "PHP", { balanceDelta: -40 })],
+      { source: "creditCardDue", currency: "PHP", amount: 40, creditAccountId: 6, carriedPayment: true }),
+    { id: "entry:house", date, completed: true, recordedInAccounts: true, matchedTransactionIds: [2] },
+    { id: "entry:fill", date, completed: true, recordedInAccounts: true, matchedTransactionIds: [3] },
+    flow("future-income", "2026-11-21", [movement(1, 10)], { kind: "income" }),
+  ];
+  const input = { accounts, rows, today: date, historyTransactions: history,
+    historyFrom: date, historyThrough: date, historyComplete: true, includePlannedInRecordedSnapshots: true };
+  const before = structuredClone(input);
+  const result = withLivePlannerAccountSnapshots(input);
+  const balances = (id) => result.map((row) => row.accountBalanceSnapshot.find((item) => item.accountId === id).balance);
+  assert.deepEqual(balances(1), [1100, 1050, 1040, 990, 990, 990, 990, 990, 1000]);
+  assert.deepEqual(balances(2), [50, 50, 50, 100, 100, 100, 100, 100, 100]);
+  assert.deepEqual(balances(3), [100, 100, 110, 110, 110, 110, 110, 110, 110]);
+  assert.deepEqual(balances(4), [20, 20, 20, 20, 25, 25, 25, 25, 25]);
+  assert.deepEqual(balances(5), [6000, 8000, 8000, 8000, 8000, 7960, 4960, 4960, 4960],
+    "the conversion's posted PHP receipt is applied once and the recorded house debit still changes the running balance by exactly 3000");
+  assert.deepEqual(balances(6), [100, 100, 100, 100, 100, 60, 60, 70, 70]);
+  assert.deepEqual(result.slice(6, 8).map((row) => row.recordedAccountBalanceSnapshot.map((item) => item.balance)), [
+    [1000, 50, 100, 20, 5000, 100], [1000, 50, 100, 20, 5000, 110],
+  ], "dated actual account anchors remain available separately from the table projection");
+  assert.ok(result.slice(6, 8).every((row) => row.accountBalanceSnapshotKind === "projected" && row.completed));
+  assert.match(result[6].accountBalanceSnapshotNote, /earlier planned movements/);
+  assert.deepEqual(result.map((row) => row.projectedBalanceUsd), [1250, 1200, 1200, 1200, 1200, 1200, 1200, 1200, 1210]);
+  assert.deepEqual(result.map((row) => row.projectedBalancePhp), balances(5));
+  const exact = withLivePlannerAccountSnapshots({ ...input, includePlannedInRecordedSnapshots: false });
+  assert.deepEqual(exact.slice(6, 8).map((row) => row.accountBalanceSnapshot), result.slice(6, 8).map((row) => row.recordedAccountBalanceSnapshot));
+  const later = withLivePlannerAccountSnapshots({ ...input, today: "2026-11-21", historyThrough: "2026-11-21" });
+  assert.deepEqual(later.slice(6, 8).map((row) => row.accountBalanceSnapshot), exact.slice(6, 8).map((row) => row.accountBalanceSnapshot),
+    "past recorded dates never inherit today's display projections");
+  const incomplete = withLivePlannerAccountSnapshots({ ...input, historyComplete: false });
+  assert.equal(incomplete[6].accountBalanceSnapshotKind, "unavailable");
+  assert.equal(incomplete[6].recordedAccountBalanceSnapshot, undefined);
+  const unknown = withLivePlannerAccountSnapshots({ ...input, accounts: [...accounts, account(7, "savings", null)] });
+  assert.equal(unknown[6].accountBalanceSnapshot.find((item) => item.accountId === 7).balance, null);
+  assert.equal(unknown[6].projectedBalanceUsd, null);
+  const summary = getLivePlannerAnalytics({ ...input, range: { startDate: date, endDate: "2026-11-21" } });
+  assert.equal(summary.assets.USD.current, 1150);
+  assert.equal(summary.assets.PHP.current, 5000);
+  assert.equal(summary.assets.USD.projected, result.at(-1).projectedBalanceUsd);
+  assert.equal(summary.assets.PHP.projected, result.at(-1).projectedBalancePhp);
+  assert.equal(summary.debt.USD.projected, balances(4).at(-1));
+  assert.equal(summary.debt.PHP.projected, balances(6).at(-1));
+  assert.deepEqual(input, before);
+});
+
+test("an older displayed pending charge carries into today's running recorded snapshot once", () => {
+  const date = "2026-11-20";
+  const accounts = [account(1, "checking", 100), account(2, "credit", 20)];
+  const rows = [
+    flow("pending-card", "2026-11-19", [movement(2, -10, "USD", { balanceDelta: 10 })], { bankPending: true }),
+    flow("planned-cash", date, [movement(1, -20)]),
+    { id: "transaction:1", date, source: "transaction", transactionId: 1, completed: true },
+    flow("future-cash", "2026-11-21", [movement(1, -10)]),
+  ];
+  const input = { accounts, rows, today: date, historyTransactions: [
+    { id: 1, date, accountId: 1, kind: "expense", amount: 5, currency: "USD" },
+  ], historyFrom: date, historyThrough: date, historyComplete: true, includePlannedInRecordedSnapshots: true };
+  const result = withLivePlannerAccountSnapshots(input);
+  assert.deepEqual(result.slice(1).map((row) => row.accountBalanceSnapshot.map((item) => item.balance)), [
+    [85, 30], [80, 30], [70, 30],
+  ]);
+  assert.deepEqual(result[2].recordedAccountBalanceSnapshot.map((item) => item.balance), [100, 20]);
+  assert.equal(getLivePlannerAnalytics({ ...input, range: { startDate: date, endDate: "2026-11-21" } }).debt.USD.projected, 30);
+});
+
 test("partial today rows keep forecasts while fully recorded rows retain their actual balances", () => {
   const date = "2026-11-20";
   const accounts = [account(1, "checking", 67554.08, "PHP"), account(2, "credit", 10824.12, "PHP"), account(3, "cash", 100)];

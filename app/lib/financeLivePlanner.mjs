@@ -141,9 +141,10 @@ const transactionKey = (value) => {
 const compareRecorded = (first, second) => first.date.localeCompare(second.date) ||
   (BigInt(first.key) < BigInt(second.key) ? -1 : BigInt(first.key) > BigInt(second.key) ? 1 : 0);
 
-/** Preserve a full native account snapshot for each logical transaction row. */
+/** Reconstruct dated account snapshots, with optional same-day running projections for the table. */
 export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], today = localDate(),
-  historyTransactions = [], historyFrom, historyThrough, historyComplete = false } = {}) {
+  historyTransactions = [], historyFrom, historyThrough, historyComplete = false,
+  includePlannedInRecordedSnapshots = false } = {}) {
   const selected = accounts.filter((account) => active(account) && CURRENCIES.includes(account.currency));
   const byId = new Map(selected.map((account) => [Number(account.id), account]));
   const current = new Map(selected.map((account) => [Number(account.id), nativeMoney(
@@ -277,10 +278,18 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
         "Recorded balance history is incomplete for this row. Current balances are available in the summary above.");
       const base = !evidenceOnly && (isRecorded || cutoff.date === row.date) && historical.has(index)
         ? historical.get(index) : displayBases.get(index);
-      // The bank's current value anchors the latest recorded event on its date.
-      // Pending forecasts must not rewrite that event or earlier actual history.
-      if (isRecorded || row.completed) return result(row, base, "recorded",
-        `After recorded activity on ${cutoff.date}. Reconstructed from the dated current balance and later recorded movements; planned entries are excluded.`);
+      // Actual history retains the dated bank/ledger anchor. The live table can
+      // include earlier outstanding plans in today's running display so a later
+      // recorded row does not appear to undo an unrelated planned movement.
+      if (isRecorded || row.completed) {
+        if (includePlannedInRecordedSnapshots && row.date === today &&
+            [...projectedDeltas.values()].some((delta) => delta !== 0))
+          return { ...result(row, withProjections(base), "projected",
+            "Running balance includes earlier planned movements. The recorded account balance is retained separately; recorded movements are counted once."),
+            recordedAccountBalanceSnapshot: snapshot(base) };
+        return result(row, base, "recorded",
+          `After recorded activity on ${cutoff.date}. Reconstructed from the dated current balance and later recorded movements; planned entries are excluded.`);
+      }
       return result(row, withProjections(base), hasProjectedActivity ? "projected" : "recorded", hasProjectedActivity
         ? "Account balances after this row, including earlier planned movements. Recorded transactions are counted once."
         : `After recorded activity on ${cutoff.date}. Reconstructed from current balances and later recorded movements; same-day rows follow planner order.`);

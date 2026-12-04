@@ -199,6 +199,7 @@ function AccountChangeTag({ amount, balanceDelta, currency, debt, note }) {
 
 function AccountCell({ row, account, accounts, plan, groupStart }) {
   const snapshot = row.accountBalanceSnapshot?.find((item) => Number(item.accountId) === Number(account.id));
+  const recordedSnapshot = row.recordedAccountBalanceSnapshot?.find((item) => Number(item.accountId) === Number(account.id));
   const value = row.accountBalanceSnapshotKind === "unavailable" ? null : snapshot?.balance;
   const involved = accountInvolved(row, account, accounts, plan);
   const moves = (row.accountMovements || []).filter((move) => activityInAccount(move, account, accounts));
@@ -210,9 +211,9 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
   const negative = Number.isFinite(value) && (debt ? value > 0 : value < 0);
   return <td className={`fpt-account-balance${negative ? " fpt-negative" : ""}`} data-account-id={account.id}
     data-currency={account.currency} data-group-start={groupStart || undefined}
-    title={row.accountBalanceSnapshotNote || "Account balance after this transaction"}>
+    title={`${row.accountBalanceSnapshotNote || "Account balance after this transaction"}${Number.isFinite(value) && debt ? value < 0 ? " Credit balance." : " Balance owed." : ""}${Number.isFinite(recordedSnapshot?.balance) ? ` Recorded balance: ${money(recordedSnapshot.balance, account.currency)}.` : ""}`}>
     <span>{Number.isFinite(value) ? money(value, account.currency) : "\u2014"}</span>
-    {Number.isFinite(value) && debt && <small>{value < 0 ? "Credit balance" : "Balance owed"}</small>}
+    {Number.isFinite(value) && debt && <small className="fp-sr-only">{value < 0 ? "Credit balance" : "Balance owed"}</small>}
     {involved && <div className="fpt-account-tags" role="group" aria-label={`Activity in ${getPlannerAccountLabel(account, accounts)} for ${getPlannerTransactionLabel(row, accounts)}`}>
       {moves.map((move, index) => <AccountChangeTag key={`move-${index}`} amount={move.amount}
         balanceDelta={move.balanceDelta} currency={move.currency || account.currency} debt={debt}
@@ -391,7 +392,7 @@ export default function FinancePlannerTable({
     setFilterSection(id);
     event?.currentTarget?.closest?.(".fpt-tools-panel-body")?.scrollTo({ top: 0, behavior: "instant" });
   };
-  const tableStyle = expanded ? { width: `${1010 + accountColumns.length * 190}px`, minWidth: "100%" } : {};
+  const tableStyle = expanded ? { width: `${760 + accountColumns.length * 140}px`, minWidth: "100%" } : {};
   if (fullscreen) tableStyle.zoom = zoom / 100;
   return <section className={`fpt-planner-table${expanded ? " fpt-accounts-expanded" : ""}${fullscreen ? " fpt-fullscreen" : ""}`}
     ref={panelRef} role={fullscreen ? "dialog" : undefined} aria-modal={fullscreen || undefined}
@@ -400,6 +401,8 @@ export default function FinancePlannerTable({
       <div className="fpt-fullscreen-titlebar">
       <strong>Live planner</strong>
       <span className="fpt-fullscreen-count">{transactionCount} {transactionCount === 1 ? "transaction" : "transactions"}</span>
+      <button type="button" className="fpt-jump-current" disabled={loading || currentId == null}
+        aria-controls={tableId} onClick={jumpToCurrent}>Jump to current</button>
       <button type="button" ref={closeRef} className="fpt-fullscreen-toggle" onClick={close}>Exit full screen</button>
       </div>
       <div className="fpt-fullscreen-zoom" role="group" aria-label="Table zoom">
@@ -419,7 +422,7 @@ export default function FinancePlannerTable({
           onClick={resetZoom}>Reset</button>
       </div>
     </header>}
-    <div className="fpt-table-actions">
+    <div className="fpt-table-actions" hidden={fullscreen}>
       <span className="fpt-count" aria-live="polite">{transactionCount}{filtered ? ` of ${totalTransactionCount}` : ""} {transactionCount === 1 ? "transaction" : "transactions"}</span>
       {filtered && <button type="button" className="fpt-more-filters" onClick={() => setFiltersOpen(true)}>
         {filterCount} active {filterCount === 1 ? "filter" : "filters"}
@@ -588,11 +591,11 @@ export default function FinancePlannerTable({
       aria-label="Scrollable transaction table" aria-describedby={`${tableId}-hint`} tabIndex={0}>
       <table className="fpt-table" style={expanded || fullscreen ? tableStyle : undefined}>
         <caption className="fp-sr-only">Opening balances and recorded and planned transactions in date order. Expanded account columns are grouped by currency before Running balance at the far right. Running balances show account funds and credit cards side by side in USD and PHP.</caption>
-        <colgroup><col style={{ width: expanded ? "90px" : "7%" }}/><col style={{ width: expanded ? "280px" : "27%" }}/>
-          <col style={{ width: expanded ? "120px" : "10%" }}/><col style={{ width: expanded ? "120px" : "10%" }}/></colgroup>
+        <colgroup><col style={{ width: expanded ? "64px" : "7%" }}/><col style={{ width: expanded ? "230px" : "27%" }}/>
+          <col style={{ width: expanded ? "88px" : "10%" }}/><col style={{ width: expanded ? "88px" : "10%" }}/></colgroup>
         {expanded && accountGroups.map((group) => <colgroup key={group.currency}>
-          {group.accounts.map((account) => <col key={account.id} style={{ width: "190px" }}/>)}</colgroup>)}
-        <colgroup><col style={{ width: expanded ? "400px" : "46%" }}/></colgroup>
+          {group.accounts.map((account) => <col key={account.id} style={{ width: "140px" }}/>)}</colgroup>)}
+        <colgroup><col style={{ width: expanded ? "290px" : "46%" }}/></colgroup>
         <thead><tr><th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>Date</th>
           <th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>Description</th>
           <th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>USD</th><th scope="col" rowSpan={hasAccountColumns ? 2 : undefined}>PHP</th>
@@ -607,7 +610,7 @@ export default function FinancePlannerTable({
           </th>
         </tr>{hasAccountColumns && <tr>{accountColumns.map((account, index) => <th key={account.id} scope="col" className="fpt-account-balance-heading" data-account-id={account.id}
           data-currency={account.currency} data-group-start={index === 0 || accountColumns[index - 1].currency !== account.currency || undefined}>
-          <strong>{getPlannerAccountLabel(account, allAccountColumns)}</strong><small>{({ checking: "Checking", savings: "Savings", credit: "Credit card", loan: "Loan", cash: "Cash" })[account.type || account.account_type] || "Account"}</small>
+          <strong>{getPlannerAccountLabel(account, allAccountColumns)}</strong><small className="fp-sr-only">{({ checking: "Checking", savings: "Savings", credit: "Credit card", loan: "Loan", cash: "Cash" })[account.type || account.account_type] || "Account"}</small>
         </th>)}</tr>}</thead>
         <tbody>{visible.map((row, index) => {
           const category = getPlanRowCategory(row);
@@ -685,7 +688,7 @@ export default function FinancePlannerTable({
               </small>}
               {row.bankPendingRemoved && <small className="fpt-pending-evidence">The bank removed its pending charge. Review this entry before recording it.</small>}
               <CardPaymentDetails row={row}/>
-              {!row.isOpeningBalance && (isToday || currentRow) && <span className="fpt-today-tag">{currentRow ? isToday ? "Latest today" : row.date < today ? "Latest activity" : "Next up" : "Today"}</span>}
+              {!row.isOpeningBalance && currentRow && <span className="fpt-today-tag">{isToday ? "Latest today" : row.date < today ? "Latest activity" : "Next up"}</span>}
             </td>
             {["USD", "PHP"].map((currency) => {
               const value = transactionAmount(row, currency);
@@ -707,8 +710,8 @@ export default function FinancePlannerTable({
       </table>
     </div>}
     <p className="fpt-footnote" id={`${tableId}-hint`}>{expanded
-      ? "USD accounts are shaded blue and PHP accounts green. Scroll sideways for account activity and Running balance at the far right. Unavailable history is shown as an em dash. Future balances are projected."
-      : "Account funds and credit cards are separate totals in USD and PHP. Positive card balances are owed; negative balances are credit. Scroll sideways on smaller screens, or expand accounts for individual balances and activity."}</p>
+      ? "USD accounts are blue and PHP accounts green. Running balances include earlier planned rows; current balances stay in the summary above. Hover a balance for its source. Unavailable history is an em dash."
+      : "Running balances include earlier planned rows. Current balances remain above. Card totals show amounts owed; negative totals are credit. Expand accounts for individual balances."}</p>
     {visible.length > 0 && <details className="fpt-notes">
       <summary>Reserves &amp; planning notes</summary>
       <div className="fpt-notes-list">{visible.map((row) => <article key={row.id} data-notes-for={row.id}>

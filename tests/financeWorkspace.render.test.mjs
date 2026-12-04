@@ -248,7 +248,7 @@ test("a restarted live workspace opens from known balances and retains future sa
   findElement(rendered.render(), (node) => node.type === "button" && node.props.children === "Expand accounts").props.onClick();
   const expandedOpening = rendered.rows().get(opening.id);
   assert.match(expandedOpening, /data-account-id="1"[^>]*>[\s\S]*?<span>\$1,252\.13<\/span>/);
-  assert.match(expandedOpening, /data-account-id="37"[^>]*>[\s\S]*?<span>₱10,824\.12<\/span>/);
+  assert.match(expandedOpening, /data-account-id="37"[^>]*>[\s\S]*?<span\b[^>]*>₱10,824\.12<\/span>/);
   assert.doesNotMatch(expandedOpening, /fpt-status-done|fpt-change-tag|<button\b/);
   assert.deepEqual(props, before, "reset views cannot rewrite captured balances, saved schedules or account history");
 });
@@ -557,7 +557,7 @@ test("future running balances retain the correct paid and unpaid bill occurrence
   }
 });
 
-test("completed November 20 table rows retain the bank closing balance while future expenses apply once", () => {
+test("today table balances carry earlier plans across recorded rows while actual balances stay available", () => {
   const today = "2026-11-20";
   const base = fixture("plans", 0).snapshot.document.plans[0];
   const receipts = [
@@ -591,10 +591,12 @@ test("completed November 20 table rows retain the bank closing balance while fut
       assert.equal(rows[0].entryId, "a-unpaid", "the unpaid same-day expense precedes both recorded receipts");
       const first = rows.find((row) => row.transactionId === 10);
       const last = rows.find((row) => row.transactionId === 11);
-      assert.equal(first.projectedBalanceUsd, 1277.13);
-      assert.equal(last.projectedBalanceUsd, 1252.13);
+      assert.equal(first.projectedBalanceUsd, 1177.13);
+      assert.equal(first.recordedAccountBalanceSnapshot[0].balance, 1277.13);
+      assert.equal(last.projectedBalanceUsd, 1152.13);
+      assert.equal(last.recordedAccountBalanceSnapshot[0].balance, 1252.13);
       assert.ok(first.completed && last.completed);
-      assert.equal(last.accountBalanceSnapshotKind, "recorded");
+      assert.equal(last.accountBalanceSnapshotKind, "projected");
       if (awaitingBankSync) assert.equal(last.awaitingBankSync, true, "a saved Done receipt remains recognized before its bank match");
     }
     const states = [];
@@ -615,8 +617,8 @@ test("completed November 20 table rows retain the bank closing balance while fut
       .match(/<dt>USD<\/dt><dd\b[^>]*>([\s\S]*?)<\/dd>/)?.[1];
     assert.equal(plain(funds(compact.get(future.id))), "$1,127.13");
     if (startDate <= today) {
-      assert.equal(plain(funds(compact.get("transaction:10"))), "$1,277.13");
-      assert.equal(plain(funds(compact.get("transaction:11"))), "$1,252.13");
+      assert.equal(plain(funds(compact.get("transaction:10"))), "$1,177.13");
+      assert.equal(plain(funds(compact.get("transaction:11"))), "$1,152.13");
       assert.match(compact.get("transaction:11"), /fpt-status-done">Done</);
     }
     findElement(renderTable(), (node) => node.type === "button" && node.props.children === "Expand accounts").props.onClick();
@@ -625,8 +627,8 @@ test("completed November 20 table rows retain the bank closing balance while fut
       .match(/<span>(.*?)<\/span>/)?.[1];
     assert.equal(bankCell(future.id), "$1,127.13");
     if (startDate <= today) {
-      assert.equal(bankCell("transaction:10"), "$1,277.13");
-      assert.equal(bankCell("transaction:11"), "$1,252.13");
+      assert.equal(bankCell("transaction:10"), "$1,177.13");
+      assert.equal(bankCell("transaction:11"), "$1,152.13");
     }
     assert.deepEqual(props, before, "changing the date view cannot change bank balances or saved planner entries");
   }
@@ -659,6 +661,52 @@ test("connected reported balances anchor saved Done rows and future projections 
     "the known saved Done row ends at the bank closing balance without another forward debit");
   assert.equal(recorded.accountBalanceSnapshot.find((account) => account.accountId === 2).balance, 70);
   assert.equal(rows.find((row) => row.entryId === "future").accountBalanceSnapshot.find((account) => account.accountId === 1).balance, 1225);
+  assert.deepEqual(props, before);
+});
+
+test("a planned savings transfer stays in later recorded rows without changing actual account balances", () => {
+  const today = "2026-11-20";
+  const base = fixture("plans", 0).snapshot.document.plans[0];
+  const accounts = [
+    { id: 1, name: "Checking", type: "checking", currency: "USD", isLinked: true, nativeCurrentBalance: 800 },
+    { id: 2, name: "Savings", type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 25 },
+    { id: 3, name: "Peso funds", type: "checking", currency: "PHP", nativeCurrentBalance: 300 },
+    { id: 4, name: "Peso card", type: "credit", currency: "PHP", nativeCurrentBalance: 90 },
+  ];
+  const props = fixture("plans", 0, { bills: [], plans: [{ ...base, continuous: true, balanceMode: "live", includeTransactions: true,
+    entries: [{ id: "saving", date: today, description: "Savings transfer", kind: "transfer", amount: 200,
+      currency: "USD", fromAccountId: 1, toAccountId: 2 }],
+    rowOrder: [{ date: today, rowIds: ["entry:saving", "transaction:91", "transaction:92"] }],
+  }] }, { balanceAsOf: today, accounts });
+  props.today = today;
+  const transactions = [
+    { id: 91, date: today, accountId: 3, kind: "expense", currency: "PHP", amount: 200, merchant: "Recorded rent" },
+    { id: 92, date: today, accountId: 4, kind: "expense", currency: "PHP", amount: 10, merchant: "Recorded purchase" },
+  ];
+  props.initialPlanActivity = { ...props.initialPlanActivity, transactions, balanceTransactions: transactions,
+    balanceHistoryFrom: base.startDate, balanceHistoryThrough: today, balanceHistoryComplete: true };
+  const before = structuredClone(props);
+  const rows = table(props).rows;
+  const accountBalance = (row, id) => row.accountBalanceSnapshot.find((account) => account.accountId === id).balance;
+  const transfer = rows.find((row) => row.entryId === "saving");
+  const rent = rows.find((row) => row.transactionId === 91);
+  const purchase = rows.find((row) => row.transactionId === 92);
+  assert.deepEqual([transfer, rent, purchase].map((row) => accountBalance(row, 2)), [225, 225, 225]);
+  assert.deepEqual([transfer, rent, purchase].map((row) => accountBalance(row, 1)), [600, 600, 600]);
+  assert.deepEqual([transfer, rent, purchase].map((row) => accountBalance(row, 3)), [500, 300, 300],
+    "the later recorded debit still reduces its own account once");
+  for (const row of [rent, purchase]) {
+    assert.equal(row.accountBalanceSnapshotKind, "projected");
+    assert.equal(row.recordedAccountBalanceSnapshot.find((account) => account.accountId === 2).balance, 25);
+  }
+  const rendered = restartTableHarness(table(props));
+  findElement(rendered.render(), (node) => node.type === "button" && node.props.children === "Expand accounts").props.onClick();
+  const savingsCell = rendered.rows().get(rent.id).match(/<td\b[^>]*data-account-id="2"[^>]*>([\s\S]*?)<\/td>/)?.[0];
+  assert.match(savingsCell, /title="[^"]*Recorded balance: \$25\.00\./);
+  assert.match(savingsCell, /<span>\$225\.00<\/span>/);
+  const current = analytics(props);
+  assert.equal(current.accounts.find((account) => account.id === 2).current, 25);
+  assert.equal(current.accounts.find((account) => account.id === 2).projected, 225);
   assert.deepEqual(props, before);
 });
 
@@ -2278,8 +2326,9 @@ test("expanded November 20 rows before a recorded Fill exclude its later JCB exp
   assert.equal(rows[4].recordedTransactions.length, 1, "the manual JCB payment leg is already recorded");
   const balances = (id) => rows.map((row) => row.accountBalanceSnapshot.find((account) => account.accountId === id).balance);
   assert.deepEqual(balances(37), [4336.88, 4336.88, 4336.88, 4336.88, -15663.12, 10824.12]);
-  assert.deepEqual(balances(34), [67554.08, 112130.78, 112130.78, 112130.78, 92130.78, 67554.08]);
+  assert.deepEqual(balances(34), [67554.08, 112130.78, 112130.78, 112130.78, 92130.78, 92130.78]);
   assert.deepEqual(rows.map((row) => row.projectedBalancePhp), balances(34), "collapsed totals agree with expanded cash accounts");
+  assert.equal(rows.at(-1).recordedAccountBalanceSnapshot.find((account) => account.accountId === 34).balance, 67554.08);
   const analytics = findElement(tree, (node) => node.type?.name === "FinancePlannerAnalytics").props.analytics;
   assert.equal(analytics.assets.PHP.current, 67554.08);
   assert.equal(analytics.debt.PHP.current, 10824.12);
@@ -2308,15 +2357,15 @@ test("expanded November 20 rows before a recorded Fill exclude its later JCB exp
   assert.deepEqual(collapsedTotals("Credit cards", "USD"), Array(6).fill("$1,660.15"));
   assert.deepEqual(collapsedTotals("Account funds", "USD"), Array(6).fill("$50.00"));
   assert.deepEqual(collapsedTotals("Account funds", "PHP"),
-    ["₱67,554.08", "₱112,130.78", "₱112,130.78", "₱112,130.78", "₱92,130.78", "₱67,554.08"]);
+    ["₱67,554.08", "₱112,130.78", "₱112,130.78", "₱112,130.78", "₱92,130.78", "₱92,130.78"]);
   findElement(renderTable(), (node) => node.type === "button" && node.props.children === "Expand accounts").props.onClick();
   const html = renderToStaticMarkup(renderTable());
   const renderedRows = [...html.matchAll(/<tr\b[^>]*data-row-id="[^"]+"[^>]*>([\s\S]*?)<\/tr>/g)].map((match) => match[1]);
   const cells = (id) => renderedRows.map((row) => row.match(new RegExp(`<td\\b[^>]*data-account-id="${id}"[^>]*>([\\s\\S]*?)<\\/td>`))?.[1]);
-  assert.deepEqual(cells(37).map((cell) => cell.match(/<span>(.*?)<\/span>/)[1]),
+  assert.deepEqual(cells(37).map((cell) => cell.match(/<span\b[^>]*>(.*?)<\/span>/)[1]),
     ["₱4,336.88", "₱4,336.88", "₱4,336.88", "₱4,336.88", "-₱15,663.12", "₱10,824.12"]);
   assert.match(cells(37).at(-1), />\+26,487\.24<|>26,487\.24</);
-  assert.equal(cells(34).at(-1).match(/<span>(.*?)<\/span>/)[1], "₱67,554.08");
+  assert.equal(cells(34).at(-1).match(/<span\b[^>]*>(.*?)<\/span>/)[1], "₱92,130.78");
   assert.ok(cells(2).every((cell) => cell.includes("$50.00")));
   assert.ok(cells(3).every((cell) => cell.includes("$1.99")));
   assert.ok(cells(5).every((cell) => cell.includes("$1,658.16")));

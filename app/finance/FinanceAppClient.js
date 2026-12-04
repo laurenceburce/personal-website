@@ -819,6 +819,7 @@ export default function FinanceAppClient({
       .filter((row) => row.source !== "salary" || Number(row.amount) > 0), plan) });
   const balanceHistoryMatches = planRecordsMatch;
   const displayedPlanRows = withLivePlannerAccountSnapshots({ accounts, rows: rowsWithBalances, today,
+    includePlannedInRecordedSnapshots: true,
     historyTransactions: balanceHistoryMatches ? planActivity.balanceTransactions || [] : [],
     historyFrom: planActivity?.balanceHistoryFrom, historyThrough: planActivity?.balanceHistoryThrough,
     historyComplete: Boolean(balanceHistoryMatches && planActivity?.balanceHistoryComplete) });

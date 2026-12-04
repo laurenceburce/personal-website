@@ -186,7 +186,9 @@ additional schedule and savings-target columns.
   past-only ranges show history and live current balances without inventing past
   running balances. Unknown account values remain unavailable.
   The table opens in its compact view: date, description and status, USD, PHP,
-  and running balances. Account funds and credit card totals sit side by side,
+  and running balances. Small text, tight rows, and narrower account columns
+  keep more activity in view; the current row carries the latest-activity label.
+  Account funds and credit card totals sit side by side,
   each with USD and PHP amounts arranged horizontally. Positive card totals are
   owed; negative totals are credit. Known recorded balances and future estimates
   both appear row by row. Loans remain in their individual account columns.
@@ -231,10 +233,12 @@ additional schedule and savings-target columns.
   Future rows show projections; recorded rows reconstruct tracked balances from
   current values and later posted activity, following the table's transaction order
   within each day. Later transactions do not change earlier rows' account balances.
-  Today's completed bank transactions use the bank balance as their dated anchor:
-  the latest recorded balance agrees with the bank, and earlier rows reverse only
-  later recorded transactions. Planned entries do not change those historical
-  balances. Remaining plans, including partially recorded transfers, carry into
+  Today's running balances include earlier planned movements even on subsequent
+  recorded rows, so a planned savings transfer remains in later running balances.
+  These combined balances are projections. The summary retains actual current
+  account balances, and the affected account cells show their recorded balance
+  in the tooltip. Past recorded history keeps its dated bank anchors.
+  Remaining plans, including partially recorded transfers, carry into
   future projections once. Compact totals use the expanded account balances.
   Incomplete history stays unavailable. Text, status chips, and amount colors use
   stronger contrast, with labels as well as color to distinguish states.
