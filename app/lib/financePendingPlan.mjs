@@ -1,3 +1,5 @@
+import { billAmountVarianceMatches, billMerchantMatches } from "./financeBillMatch.mjs";
+
 const DAY = 86_400_000;
 const genericWords = new Set(["a", "an", "and", "the", "for", "to", "from", "payment", "payments", "purchase", "purchases",
   "debit", "credit", "transaction", "card", "pending", "online", "subscription", "monthly", "bill", "bills", "com", "www",
@@ -13,7 +15,9 @@ const date = (value) => {
 
 /** Pending bank evidence links a task; it never proves a settled movement. */
 export function pendingPlanMatch(row, transaction) {
-  if (!(transaction?.pending === true || Number(transaction?.pending) === 1) || Number(row.accountId ?? row.account_id) !== Number(transaction.accountId ?? transaction.account_id) ||
+  const accountId = row.accountId ?? row.account_id;
+  if (!(transaction?.pending === true || Number(transaction?.pending) === 1) ||
+      (accountId == null ? row.source !== "bill" : Number(accountId) !== Number(transaction.accountId ?? transaction.account_id)) ||
       row.currency !== transaction.currency || row.kind !== transaction.kind ||
       !Number.isFinite(Number(transaction.amount)) || Number(transaction.amount) <= 0) return false;
   const rowId = row.rowId ?? row.id;
@@ -23,6 +27,13 @@ export function pendingPlanMatch(row, transaction) {
     (row.planId ?? row.source_plan_id) != null && rowId != null && String(row.planId ?? row.source_plan_id) === String(transactionPlan) &&
     String(rowId) === String(transactionRow) && Boolean(transaction.provider || transaction.external_provider || transaction.bankPendingRemoved);
   if (!transaction.provider && !transaction.external_provider) return false;
+  if (row.source === "bill") {
+    const rowDate = date(row.date ?? row.transaction_date);
+    const bankDate = date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date);
+    return Number.isFinite(rowDate) && Number.isFinite(bankDate) && Math.abs(rowDate - bankDate) <= 3 * DAY &&
+      (Math.abs(Number(row.amount) - Number(transaction.amount)) <= 0.0100001 || billAmountVarianceMatches(row, transaction)) &&
+      billMerchantMatches(row.description, transaction.merchant ?? transaction.description);
+  }
   if (!Number.isFinite(Number(row.amount)) || Math.abs(Number(row.amount) - Number(transaction.amount)) >= 0.005 ||
       Math.abs(date(row.date ?? row.transaction_date) - date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date)) > 3 * DAY ||
       !Number.isFinite(date(row.date ?? row.transaction_date)) || !Number.isFinite(date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date))) return false;

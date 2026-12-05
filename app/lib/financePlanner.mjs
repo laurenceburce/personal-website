@@ -1,5 +1,6 @@
 import { orderPlanRows } from "./financePlanRowOrder.mjs";
 import { pendingPlanMatch } from "./financePendingPlan.mjs";
+import { billAmountVarianceMatches } from "./financeBillMatch.mjs";
 
 // Pure calculations shared by the personal finance views and their tests.
 const DAY_MS = 86_400_000;
@@ -549,9 +550,9 @@ function normalizedBillDescription(value) {
 
 // Pending receipts are evidence of an unsettled task, separate from posted rows.
 function pendingBankAssignments(forecasts, transactions, today) {
-  const candidates = forecasts.filter((row) => row.source === "manual" && ["income", "expense"].includes(row.kind) &&
-    row.accountId != null && !transactions.some((transaction) => !transaction.pending && transaction.provider &&
-      !transaction.awaitingBankSync && exactPlanTransaction(row, transaction)));
+  const candidates = forecasts.filter((row) => ["manual", "bill"].includes(row.source) && ["income", "expense"].includes(row.kind) &&
+    (row.accountId != null || row.source === "bill") && !transactions.some((transaction) => !transaction.pending && transaction.provider &&
+      !transaction.awaitingBankSync && (row.source === "bill" ? forecastMatchesTransaction(row, transaction) : exactPlanTransaction(row, transaction))));
   const seen = new Set();
   const pending = transactions.filter((transaction) => {
     if (!transaction.pending || transaction.id == null ||
@@ -574,6 +575,8 @@ function pendingBankAssignments(forecasts, transactions, today) {
 }
 
 function billMatchAssignmentAllows(forecast, transaction) {
+  if (forecast.source === "bill" && Math.abs(forecast.amount - transaction.amount) > 0.0100001 && transaction.billVarianceRowId !== undefined &&
+      String(forecast.id) !== String(transaction.billVarianceRowId)) return false;
   const assigned = transaction.billMatchRowId ?? transaction.matchingOnlyForecastId;
   return assigned == null || String(forecast.id) === String(assigned);
 }
@@ -597,6 +600,7 @@ function unpaidForecastAmount(forecast, paid, amount = forecast.amount) {
 }
 
 export function forecastMatchesTransaction(forecast, transaction) {
+  if (transaction.pending) return false;
   if (!billMatchAssignmentAllows(forecast, transaction)) return false;
   if (forecast.partialPayment && scheduledPlanTransaction(forecast, transaction)) return false;
   if (
@@ -612,10 +616,11 @@ export function forecastMatchesTransaction(forecast, transaction) {
     return false;
   if (forecast.source === "manual" && transaction.planRowId != null)
     return exactPlanTransaction(forecast, transaction);
-  if (Math.abs(forecast.amount - transaction.amount) > 0.0100001) return false;
+  const amountVariance = Math.abs(forecast.amount - transaction.amount) > 0.0100001;
+  if (amountVariance && !billAmountVarianceMatches(forecast, transaction)) return false;
   const distance =
     Math.abs(dateTime(forecast.date) - dateTime(transaction.date)) / DAY_MS;
-  if (distance > 3) return false;
+  if (!Number.isFinite(distance) || distance > 3) return false;
   const actualDescription = normalizedDescription(
     [transaction.merchant, transaction.category, transaction.note]
       .filter(Boolean)
@@ -632,6 +637,7 @@ export function forecastMatchesTransaction(forecast, transaction) {
         normalizedDescription(transaction.merchant)
     );
   if (forecast.source === "bill") {
+    if (amountVariance) return true;
     const billName = normalizedBillDescription(forecast.description);
     const billMerchant = normalizedBillDescription(actualDescription);
     if (!billName) return false;
@@ -1083,11 +1089,11 @@ function annualCardCharges(document, accounts, obligations, transactions, today)
       const occurrences = billOccurrences(bill, addDays(transaction.date, -3), addDays(transaction.date, 3), document.salary);
       if (occurrences.length !== 1) continue;
       const occurrence = occurrences[0];
-      if (Math.abs(Number(transaction.amount) - Number(occurrence.amount)) > 0.0100001) continue;
       const forecast = { ...occurrence, source: "bill", kind: "expense", accountId: bill.accountId, description: bill.name };
+      const exactAmount = Math.abs(Number(transaction.amount) - Number(occurrence.amount)) <= 0.0100001;
       const description = normalizedDescription([transaction.merchant, transaction.category, transaction.note].filter(Boolean).join(" "));
       if (!forecastMatchesTransaction(forecast, transaction) &&
-          !/\b(?:annual|membership|member)\s+(?:fee|charge)\b/.test(description)) continue;
+          !(exactAmount && /\b(?:annual|membership|member)\s+(?:fee|charge)\b/.test(description))) continue;
       const close = account.creditCardDue?.lastStatementDate;
       const closed = Number.isFinite(dateTime(close)) && close <= today;
       const expectedEstimated = closed ? transaction.date > close
@@ -1410,7 +1416,11 @@ export function buildPlanRows(plan, document, rate, options = {}) {
   const cardAccountsById = new Map((options.accounts || []).map((account) => [Number(account.id), account]));
   const creditAccountIds = new Set((options.accounts || []).filter((account) =>
     (account.type || account.account_type) === "credit").map((account) => Number(account.id)));
-  const cardPaymentTransactions = [...(options.transactions || []), ...(options.matchingTransactions || []), ...(options.creditCardPaymentTransactions || [])];
+  const cardPaymentTransactions = [...(options.transactions || []), ...(options.matchingTransactions || []), ...(options.creditCardPaymentTransactions || [])]
+    .map((transaction) => {
+      const assignment = options.billMatchAssignments?.get(String(transaction.transactionId ?? transaction.id));
+      return { ...transaction, ...(assignment == null ? {} : { billMatchRowId: String(assignment) }) };
+    });
   const baselinePlanRows = new Set(cardPaymentTransactions.filter((transaction) => baselineTransaction(transaction) &&
     String(transaction.planId) === String(plan.id) && transaction.planRowId != null).map((transaction) => String(transaction.planRowId)));
   const today = Number.isFinite(dateTime(options.today)) ? options.today : localDate();
@@ -1583,6 +1593,28 @@ export function buildPlanRows(plan, document, rate, options = {}) {
     row.planId = plan.id;
     if (restart && row.source !== "manual" && row.date <= restart.date) row.restartBaseline = true;
   }
+  // Approximate amounts need one unambiguous bill and one bank receipt. Exact
+  // matches retain their existing priority; duplicate charges cannot claim a
+  // bill simply because one happens to arrive first in the feed.
+  const varianceAssignments = new Map();
+  const seenVarianceReceipts = new Set();
+  const postedVarianceReceipts = cardPaymentTransactions.filter((transaction) => {
+    if (transaction.id == null || seenVarianceReceipts.has(String(transaction.id)) || transaction.pending ||
+        transaction.awaitingBankSync || !Number.isFinite(dateTime(transaction.date)) || transaction.date > today ||
+        transaction.date < matchingTransactionStart || transaction.date > matchingEnd) return false;
+    seenVarianceReceipts.add(String(transaction.id));
+    return true;
+  });
+  for (const transaction of postedVarianceReceipts) {
+    const candidates = forecasts.filter((row) => row.source === "bill" && forecastMatchesTransaction(row, transaction));
+    if (!candidates.some((row) => Math.abs(row.amount - transaction.amount) > 0.0100001)) continue;
+    const only = candidates.length === 1 ? candidates[0] : null;
+    const receipts = only ? postedVarianceReceipts.filter((receipt) => forecastMatchesTransaction(only, receipt)) : [];
+    const competing = forecasts.some((row) => row.source !== "bill" && forecastMatchesTransaction(row, transaction));
+    varianceAssignments.set(String(transaction.id), only && receipts.length === 1 && !competing ? only.id : "");
+  }
+  for (const transaction of cardPaymentTransactions) if (varianceAssignments.has(String(transaction.id)))
+    transaction.billVarianceRowId = varianceAssignments.get(String(transaction.id));
   const pendingAssignments = pendingBankAssignments(forecasts, cardPaymentTransactions, today);
   const pendingProvisional = (transaction) => transaction.awaitingBankSync && transaction.planRowId != null &&
     String(transaction.planId) === String(plan.id) && pendingAssignments.has(String(transaction.planRowId));
@@ -1596,6 +1628,8 @@ export function buildPlanRows(plan, document, rate, options = {}) {
           id: transaction.id, date: transaction.date, accountId: transaction.accountId, kind: transaction.kind,
           amount: roundMoney(transaction.amount), currency: transaction.currency, merchant: transaction.merchant || "",
           provider: transaction.provider || "", pending: true }],
+        ...(!removed && row.source === "bill" && Math.abs(row.amount - transaction.amount) > 0.0100001
+          ? { scheduledAmount: row.amount, amountDifference: roundMoney(transaction.amount - row.amount) } : {}),
         ...(!removed ? entryFlow({ ...row, amount: roundMoney(transaction.amount) }) : {}) });
       if (!removed && row.date < plan.startDate && plan.startDate >= today)
         Object.assign(row, { date: plan.startDate, carriedPending: true });
@@ -1653,6 +1687,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
       (["transfer", "conversion"].includes(row.kind) ? matchesTransferLeg(row, transaction, leg) : forecastMatchesTransaction(row, transaction)));
     if (candidates.length === 1) {
       claimedCardRecords.add(String(candidates[0].id));
+      if (billAmountVarianceMatches(row, candidates[0])) return 0;
       return unpaidForecastAmount(row, Number(candidates[0].amount), Math.abs(leg.amount));
     }
     return Math.abs(leg.amount);
@@ -1838,6 +1873,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
         category: transaction.category || "",
         note: transaction.note || "",
         provider: transaction.provider || "",
+        ...(varianceAssignments.has(String(transaction.id)) ? { billVarianceRowId: varianceAssignments.get(String(transaction.id)) } : {}),
         accountName: transaction.accountName || "",
         accountType: transaction.accountType || "",
         accountId: transaction.accountId ?? null,
@@ -2001,6 +2037,8 @@ export function buildPlanRows(plan, document, rate, options = {}) {
       ...(matched.recurring ? { recurring: true, recurrence: matched.recurrence } : {}),
     };
     if (matched.billId !== undefined) transaction.billId = matched.billId;
+    if (matched.source === "bill" && Math.abs(transaction.amount - matched.amount) > 0.0100001)
+      Object.assign(transaction, { scheduledAmount: matched.amount, amountDifference: roundMoney(transaction.amount - matched.amount) });
     if (matched.entryId !== undefined) transaction.entryId = matched.entryId;
     if (matched.reserveAccountId !== undefined)
       transaction.reserveAccountId = matched.reserveAccountId;

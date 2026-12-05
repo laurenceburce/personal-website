@@ -3362,43 +3362,67 @@ async function syncPlaidCreditCardDues(pool, connectionId, accessToken, external
 async function syncPlaidTransactions(pool, connectionId, accessToken, cursor) {
   let nextCursor = cursor || null;
   let hasMore = true;
+  let paginationRestarts = 0;
+  const pages = [];
+  let bufferedBytes = 0;
   let added = 0;
   let modified = 0;
   let removed = 0;
 
   while (hasMore) {
     // Provider requests must finish before opening a database transaction.
-    const payload = await plaidRequest("/transactions/sync", {
-      access_token: accessToken,
-      cursor: nextCursor,
-      count: 500,
-    });
-    const pageCursor = payload.next_cursor || nextCursor;
-    const pageHasMore = Boolean(payload.has_more);
-    const database = await pool.getConnection();
-    let pageAdded = 0;
-    let pageModified = 0;
-    let pageRemoved = 0;
+    let payload;
     try {
-      await database.beginTransaction();
-      const [connectionRows] = await database.query(
-        "SELECT status FROM personal_finance_connections WHERE id = ? FOR UPDATE",
-        [connectionId],
-      );
-      if (
-        !connectionRows.length ||
-        ["disconnected", "superseded"].includes(connectionRows[0]?.status)
-      )
-        throw appError("This connection no longer syncs.", 409);
-      // Different Items can import the same physical account. Serialize those
-      // pages on canonical account IDs before reading or publishing their rows.
-      const [linkedAccounts] = await database.query(
-        `SELECT a.id FROM personal_finance_accounts a
+      payload = await plaidRequest("/transactions/sync", {
+        access_token: accessToken,
+        cursor: nextCursor,
+        count: 500,
+      });
+    } catch (error) {
+      if (error.providerCode !== "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" ||
+        paginationRestarts >= 2) throw error;
+      // A changing bank feed invalidates the entire update. Discard all earlier
+      // pages before restarting, so a vanished authorization is never imported.
+      paginationRestarts += 1;
+      nextCursor = cursor || null;
+      pages.length = 0;
+      bufferedBytes = 0;
+      continue;
+    }
+    bufferedBytes += Buffer.byteLength(JSON.stringify(payload), "utf8");
+    if (bufferedBytes > 64 * 1024 * 1024 || pages.length >= 1000)
+      throw appError("The bank transaction update exceeds the import limit. Saved transactions are unchanged.", 503);
+    pages.push(payload);
+    nextCursor = payload.next_cursor || nextCursor;
+    hasMore = Boolean(payload.has_more);
+  }
+
+  // Fetch a complete, stable update before writing any transaction. All pages,
+  // pending replacements, duplicate suppression and the cursor publish together.
+  const database = await pool.getConnection();
+  try {
+    await database.beginTransaction();
+    const [connectionRows] = await database.query(
+      "SELECT status, sync_cursor FROM personal_finance_connections WHERE id = ? FOR UPDATE",
+      [connectionId],
+    );
+    if (
+      !connectionRows.length ||
+      ["disconnected", "superseded"].includes(connectionRows[0]?.status)
+    )
+      throw appError("This connection no longer syncs.", 409);
+    if ((connectionRows[0].sync_cursor || null) !== (cursor || null))
+      throw appError("This bank connection was synced by another request. Refresh again to load its latest transactions.", 409);
+    // Different Items can import the same physical account. Serialize their
+    // updates on canonical account IDs before reading or publishing rows.
+    const [linkedAccounts] = await database.query(
+      `SELECT a.id FROM personal_finance_accounts a
         WHERE a.id IN (SELECT x.account_id FROM personal_finance_account_aliases x
           WHERE x.provider = 'plaid' AND x.connection_id = ?)
         ORDER BY a.id FOR UPDATE`,
-        [connectionId],
-      );
+      [connectionId],
+    );
+    for (const payload of pages) {
       const modifiedIds = new Set(
         (payload.modified || []).map((row) => row.transaction_id),
       );
@@ -3412,8 +3436,8 @@ async function syncPlaidTransactions(pool, connectionId, accessToken, cursor) {
           connectionId,
         );
         if (!imported) continue;
-        if (modifiedIds.has(transaction.transaction_id)) pageModified += 1;
-        else pageAdded += 1;
+        if (modifiedIds.has(transaction.transaction_id)) modified += 1;
+        else added += 1;
       }
       for (const transaction of payload.removed || []) {
         const externalTransactionId = cleanText(
@@ -3426,33 +3450,21 @@ async function syncPlaidTransactions(pool, connectionId, accessToken, cursor) {
           externalTransactionId,
           connectionId,
         );
-        pageRemoved += 1;
+        removed += 1;
       }
-      for (const account of linkedAccounts)
-        await collapseDuplicateAccountTransactions(
-          database,
-          Number(account.id),
-        );
-      // Keep the original restart cursor until the complete pagination succeeds.
-      // Earlier committed pages are replay-safe through provider IDs if a later
-      // page fetch fails; the final page and cursor become visible together.
-      if (!pageHasMore)
-        await database.query(
-          "UPDATE personal_finance_connections SET sync_cursor = ?, last_synced_at = ?, updated_at = ? WHERE id = ? AND status NOT IN ('disconnected', 'superseded')",
-          [pageCursor, new Date(), new Date(), connectionId],
-        );
-      await database.commit();
-    } catch (error) {
-      await database.rollback().catch(() => {});
-      throw error;
-    } finally {
-      database.release();
     }
-    added += pageAdded;
-    modified += pageModified;
-    removed += pageRemoved;
-    nextCursor = pageCursor;
-    hasMore = pageHasMore;
+    for (const account of linkedAccounts)
+      await collapseDuplicateAccountTransactions(database, Number(account.id));
+    await database.query(
+      "UPDATE personal_finance_connections SET sync_cursor = ?, last_synced_at = ?, updated_at = ? WHERE id = ? AND status NOT IN ('disconnected', 'superseded')",
+      [nextCursor, new Date(), new Date(), connectionId],
+    );
+    await database.commit();
+  } catch (error) {
+    await database.rollback().catch(() => {});
+    throw error;
+  } finally {
+    database.release();
   }
   return { added, modified, removed };
 }

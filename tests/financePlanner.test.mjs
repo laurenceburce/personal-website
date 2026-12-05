@@ -940,6 +940,152 @@ test("ChatGPT merchant aliases preserve bill amount, date, account, currency and
     "manual entries retain their exact merchant matching");
 });
 
+function railwayBillFixture() {
+  return {
+    plan: { id: "live", continuous: true, startDate: "2026-12-01", endDate: "2027-01-05", balanceMode: "live",
+      includeTransactions: true, includeIncome: false, includeAllocations: false, includeAnnualReserve: false,
+      accountLinks: { availableUsdAccountId: 1 }, entries: [
+        { id: "pay", date: "2026-12-06", description: "Pay full card", kind: "transfer", amount: 0,
+          amountMode: "cardBalance", currency: "USD", fromAccountId: 1, toAccountId: 3 },
+      ] },
+    document: { salary: {}, allocations: [], bills: [{ id: "railway", name: "Railway (webapp)", amount: 10,
+      currency: "USD", cadence: "monthly", dueDay: 4, accountId: 3 }] },
+    accounts: [{ id: 1, type: "checking", currency: "USD", nativeCurrentBalance: 1000 },
+      { id: 3, name: "US Bank", type: "credit", currency: "USD", nativeCurrentBalance: 100, isLinked: true }],
+    transaction: { id: 104, date: "2026-12-04", amount: 10.84, kind: "expense", currency: "USD", accountId: 3,
+      merchant: "RAILWAY.APP", provider: "plaid" },
+  };
+}
+
+test("Railway's posted $10.84 charge settles the $10 estimate once and retains future bill amounts", () => {
+  const fixture = railwayBillFixture();
+  const before = structuredClone(fixture);
+  for (const amount of [10.84, 9.16]) for (const includeTransactions of [true, false]) {
+    const { document, accounts } = fixture;
+    const plan = { ...fixture.plan, includeTransactions };
+    const transaction = { ...fixture.transaction, amount };
+    const rows = buildPlanRows(plan, document, 58, { accounts, transactions: [transaction], today: "2026-12-05" });
+    const paid = rows.find((row) => row.id === "bill:railway:2026-12-04" || row.matchedForecast?.id === "bill:railway:2026-12-04");
+    assert.equal(paid.completed, true);
+    assert.deepEqual(paid.matchedTransactionIds, [104]);
+    assert.ok(rows.every((row) => row.id !== "bill:railway:2026-12-04" || row.completed));
+    assert.equal(rows.find((row) => row.entryId === "pay").amount, 100, "posted charges already belong to the bank's debt");
+    assert.equal(rows.find((row) => row.id === "bill:railway:2027-01-04").amount, 10);
+    if (includeTransactions) {
+      assert.equal(paid.amount, amount);
+      assert.equal(paid.scheduledAmount, 10);
+      assert.equal(paid.amountDifference, amount === 10.84 ? 0.84 : -0.84);
+    }
+  }
+  assert.deepEqual(fixture, before);
+});
+
+test("bill amount differences require bounded provider merchant evidence and a unique charge and bill", () => {
+  const { plan, document, accounts, transaction } = railwayBillFixture();
+  const build = (transactions, chosen = document, chosenPlan = plan) => buildPlanRows(chosenPlan, chosen, 58,
+    { accounts, transactions, today: "2026-12-05" });
+  for (const patch of [{ amount: 11.01 }, { amount: 30.45 }, { amount: 8.99 }, { provider: "" }, { accountId: 1 },
+    { currency: "PHP" }, { kind: "income" }, { date: "2026-11-30" }, { merchant: "Other merchant", note: "Railway" },
+    { merchant: "Other merchant", category: "Railway" }]) {
+    const rows = build([{ ...transaction, ...patch }]);
+    assert.equal(rows.find((row) => row.id === "bill:railway:2026-12-04").completed, false, JSON.stringify(patch));
+  }
+  for (const receipts of [[transaction, { ...transaction, id: 105 }], [transaction, { ...transaction, id: 105, amount: 10 }]]) {
+    const rows = build(receipts);
+    assert.ok(rows.filter((row) => row.amount === 10.84).every((row) => !row.matchedForecast), "an extra charge cannot claim the bill");
+  }
+  const ambiguous = { ...document, bills: [...document.bills, { ...document.bills[0], id: "another-railway" }] };
+  assert.ok(build([transaction], ambiguous).filter((row) => row.source === "bill").every((row) => !row.completed));
+  const competing = { ...plan, entries: [...plan.entries, { id: "actual-railway", date: transaction.date,
+    description: transaction.merchant, amount: transaction.amount, currency: "USD", kind: "expense", accountId: 3 }] };
+  assert.equal(build([transaction], document, competing).find((row) => row.id === "bill:railway:2026-12-04").completed, false);
+  const generic = { ...document, bills: [{ ...document.bills[0], name: "Monthly subscription" }] };
+  assert.equal(build([{ ...transaction, merchant: "Monthly subscription" }], generic)
+    .find((row) => row.id === "bill:railway:2026-12-04").completed, false);
+  assert.equal(build([transaction, { ...transaction }]).find((row) => row.matchedForecast?.source === "bill").amount, 10.84,
+    "duplicate payload references are one charge");
+});
+
+test("Railway pending charges link the bill without marking it paid, then posted evidence replaces pending", () => {
+  const { plan, document, accounts, transaction } = railwayBillFixture();
+  const pending = { ...transaction, pending: true };
+  const before = structuredClone({ plan, document, accounts, pending });
+  for (const startDate of ["2026-12-01", "2026-12-05"]) {
+    const rows = buildPlanRows({ ...plan, startDate }, document, 58, { accounts, transactions: [pending], today: "2026-12-05" });
+    const unsettled = rows.find((row) => row.bankPending);
+    assert.ok(unsettled);
+    assert.equal(unsettled.id, "bill:railway:2026-12-04");
+    assert.equal(unsettled.amount, 10.84);
+    assert.equal(unsettled.completed, false);
+    assert.equal(unsettled.completionSource, null);
+    assert.deepEqual(unsettled.matchedTransactionIds, []);
+    assert.deepEqual(unsettled.pendingTransactionIds, [104]);
+    assert.equal(rows.some((row) => row.source === "transaction"), false);
+    assert.equal(rows.find((row) => row.entryId === "pay").amount, 110.84);
+  }
+  const settled = buildPlanRows(plan, document, 58, { accounts,
+    transactions: [pending, { ...transaction, id: 105 }], today: "2026-12-05" });
+  assert.ok(settled.every((row) => !row.bankPending));
+  assert.deepEqual(settled.find((row) => row.matchedForecast?.source === "bill").matchedTransactionIds, [105]);
+  assert.equal(settled.find((row) => row.entryId === "pay").amount, 100);
+  const ambiguous = buildPlanRows(plan, document, 58, { accounts,
+    transactions: [pending, { ...pending, id: 106 }], today: "2026-12-05" });
+  assert.ok(ambiguous.every((row) => !row.bankPending));
+  assert.deepEqual({ plan, document, accounts, pending }, before);
+});
+
+test("variable bank amounts preserve bill matching across date-window boundaries without ambiguous ownership", () => {
+  const { plan, document, accounts, transaction } = railwayBillFixture();
+  for (const amount of [10.84, 9.16]) {
+    const receipt = { ...transaction, amount, date: "2026-12-05" };
+    const chosen = { ...plan, startDate: "2026-12-04", endDate: "2026-12-04", entries: [] };
+    const rows = buildPlanRows(chosen, document, 58, { accounts, matchingTransactions: [receipt], today: "2026-12-05" });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].completed, true);
+    assert.equal(rows[0].amount, amount);
+    assert.equal(rows[0].scheduledAmount, 10);
+    assert.deepEqual(rows[0].matchedTransactionIds, [104]);
+    for (const transactions of [[{ ...receipt, id: 105 }], [{ ...receipt, amount: 10, id: 105 }]]) {
+      const guarded = buildPlanRows(chosen, document, 58, { accounts, matchingTransactions: [receipt, ...transactions], today: "2026-12-05" });
+      assert.ok(guarded.every((row) => !row.matchedTransactionIds.includes(104)), "an ambiguous boundary charge must remain unclaimed");
+    }
+  }
+});
+
+test("an exact bank bill amount keeps priority when another bill or receipt has an approximate match", () => {
+  const { plan, document, accounts, transaction } = railwayBillFixture();
+  const exactBill = { ...document.bills[0], id: "railway-exact", amount: 10.84 };
+  for (const bills of [[...document.bills, exactBill], [exactBill, ...document.bills]]) {
+    const rows = buildPlanRows(plan, { ...document, bills }, 58, { accounts, transactions: [transaction], today: "2026-12-05" });
+    const paid = rows.find((row) => row.transactionId === transaction.id);
+    assert.equal(paid.matchedForecast?.id, "bill:railway-exact:2026-12-04");
+    assert.equal(rows.find((row) => row.id === "bill:railway:2026-12-04").completed, false);
+  }
+  const exactReceipt = { ...transaction, id: 105, amount: 10 };
+  for (const receipts of [[transaction, exactReceipt], [exactReceipt, transaction]]) {
+    const rows = buildPlanRows(plan, document, 58, { accounts, transactions: receipts, today: "2026-12-05" });
+    assert.equal(rows.find((row) => row.transactionId === 105).matchedForecast?.id, "bill:railway:2026-12-04");
+    assert.equal(rows.find((row) => row.transactionId === 104).matchedForecast, undefined);
+  }
+});
+
+test("bank bill variance caps are native, with unchanged strict manual and salary matching", () => {
+  const { transaction } = railwayBillFixture();
+  const bill = { id: "bill:railway:2026-12-04", source: "bill", date: "2026-12-04", description: "Railway (webapp)",
+    kind: "expense", currency: "USD", accountId: 3, amount: 100 };
+  assert.equal(forecastMatchesTransaction(bill, { ...transaction, amount: 105 }), true);
+  assert.equal(forecastMatchesTransaction(bill, { ...transaction, amount: 105.01 }), false, "USD amounts are capped at a $5 difference");
+  assert.equal(forecastMatchesTransaction({ ...bill, amount: 10000, currency: "PHP" },
+    { ...transaction, amount: 10300, currency: "PHP" }), true);
+  assert.equal(forecastMatchesTransaction({ ...bill, amount: 10000, currency: "PHP" },
+    { ...transaction, amount: 10300.01, currency: "PHP" }), false, "PHP amounts are capped at a ₱300 difference");
+  for (const source of ["manual", "salary"])
+    assert.equal(forecastMatchesTransaction({ ...bill, source, description: transaction.merchant }, { ...transaction, amount: 105 }), false, source);
+  assert.equal(forecastMatchesTransaction({ ...bill, amount: 0 }, { ...transaction, amount: 0.5 }), false);
+  assert.equal(forecastMatchesTransaction({ ...bill, date: "invalid" }, { ...transaction, amount: 105 }), false,
+    "invalid dates cannot support an approximate match");
+});
+
 test("bill rounding does not forgive a linked salary or manual-entry cent remainder", () => {
   const base = { id: "live", startDate: "2026-11-18", endDate: "2026-11-20", openingUsd: 100, includeIncome: true,
     includeTransactions: true, includeAllocations: false, includeAnnualReserve: false, entries: [] };
@@ -4841,6 +4987,19 @@ test("card-fee matching requires a unique posted native charge near its annual a
     const rows = buildPlanRows(plan, document, 63, { accounts, creditCardPaymentTransactions: evidence, today: "2026-11-06" });
     assert.ok(rows.every((row) => !row.annualBillCoverage?.length), change);
   }
+});
+
+test("historical annual card charges accept a bounded bank merchant difference while retaining reserve limits", () => {
+  const { document, plan, accounts, charge } = annualCardFeeFixture();
+  Object.assign(document.bills[0], { name: "Railway (webapp)", amount: 100, savedAmount: 100 });
+  accounts[1].nativeCurrentBalance = 100;
+  Object.assign(charge, { merchant: "RAILWAY.APP", amount: 104, provider: "plaid" });
+  const rows = buildPlanRows(plan, document, 63, { accounts, creditCardPaymentTransactions: [charge], today: "2026-11-06" });
+  const covered = rows.flatMap((row) => row.annualBillCoverage || []);
+  assert.equal(covered.length, 1);
+  assert.equal(covered[0].amount, 104, "coverage retains the actual bank charge");
+  assert.equal(covered[0].reserveUsed, 100, "only the saved annual amount can fund the bank charge");
+  assert.equal(rows.some((row) => row.annualPayment), false, "the historical charge is not projected again");
 });
 
 test("an annual installment matches its native charge amount instead of the full yearly total", () => {

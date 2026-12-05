@@ -331,6 +331,21 @@ additional schedule and savings-target columns.
 - **Transactions:** quickly record one-time income or expenses from any view.
   Amount and description come first; date, category, note, and account are optional
   details. Search and filter history, edit manual entries, and view bank imports.
+  Connected banks sync when you open the workspace, return to it, and every five
+  minutes while visible. **Refresh activity** checks connected banks before
+  reloading history. Pending and posted transactions are imported when available;
+  some banks supply posted transactions only. Plaid's bank feed can lag behind
+  the bank's own app, so refreshing cannot import a charge the provider has not
+  received yet. Pending charges stay out of posted spending totals and become
+  one posted record when the bank settles them.
+  Live planner bills can match a unique bank charge within three days of their
+  due date when its account, currency, merchant, and payment direction agree.
+  Bank amounts may differ from the bill estimate by up to 10%, capped at $5 USD
+  or ₱300 PHP. For example, a $10.84 Railway charge can settle a $10 Railway bill;
+  the planner uses the bank amount and shows both amounts. Ambiguous or larger
+  differences remain separate for review. A pending bill match stays pending
+  until the bank supplies its posted transaction. The saved bill estimate stays
+  unchanged for future months.
 - **Bank accounts:** connect US accounts through Plaid, view native balances,
   and sync transactions. Production and sandbox connections are clearly labeled.
   Accounts are grouped into Checking, Savings, Credit cards, and Others. Credit

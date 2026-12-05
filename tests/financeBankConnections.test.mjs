@@ -947,7 +947,7 @@ function syncBackend({ excluded = false, removedOwner = 3, creditDue = null, onQ
     }
     if (sql.startsWith("SELECT institution_id, status"))
       return [{ institution_id: "bank", status: "active" }];
-    if (sql.startsWith("SELECT status FROM personal_finance_connections"))
+    if (sql.startsWith("SELECT status, sync_cursor FROM personal_finance_connections"))
       return [{ status: "active" }];
     if (sql.startsWith("SELECT a.id FROM personal_finance_account_aliases"))
       return [{ id: 2 }];
@@ -1340,7 +1340,7 @@ test("bank sync preserves the provider's pending-to-posted identity across a rep
   assert.ok(!queries.some(({ sql }) => sql.startsWith("DELETE FROM personal_finance_transactions")));
 });
 
-test("each sync page deduplicates before committing and the final cursor is published atomically", async (t) => {
+test("all sync pages and duplicate suppression publish atomically with the final cursor", async (t) => {
   let harness;
   let page = 0;
   const requestCursors = [];
@@ -1356,6 +1356,8 @@ test("each sync page deduplicates before committing and the final cursor is publ
       "provider I/O runs outside database transactions",
     );
     if (url.endsWith("/accounts/balance/get")) return bankSyncResponse(url);
+    assert.equal(harness.queries.filter(({ sql }) => sql.startsWith("INSERT INTO personal_finance_transactions")).length, 0,
+      "no transaction page is published before the complete update has been fetched");
     requestCursors.push(JSON.parse(options.body).cursor);
     page++;
     return bankSyncResponse(url, {
@@ -1369,9 +1371,6 @@ test("each sync page deduplicates before committing and the final cursor is publ
   assert.equal(result.transactions.added, 2);
   assert.deepEqual(requestCursors, [null, "cursor-1"]);
   assert.deepEqual(harness.lifecycle, [
-    "begin",
-    "commit",
-    "release",
     "begin",
     "commit",
     "release",
@@ -1417,7 +1416,7 @@ test("each sync page deduplicates before committing and the final cursor is publ
       );
     }
   }
-  assert.equal(pageCommits, 2);
+  assert.equal(pageCommits, 1);
   const cursors = harness.queries.filter((query) =>
     query.sql.startsWith("UPDATE personal_finance_connections SET sync_cursor"),
   );
@@ -1426,7 +1425,7 @@ test("each sync page deduplicates before committing and the final cursor is publ
   assert.equal(cursors[0].inTransaction, true);
 });
 
-test("failed final-page deduplication rolls back and keeps the original pagination restart cursor", async (t) => {
+test("failed duplicate suppression rolls back the complete update and retains the saved cursor", async (t) => {
   let page = 0;
   bankEnvironment(t, async (url) => {
     if (url.endsWith("/accounts/balance/get")) return bankSyncResponse(url);
@@ -1444,7 +1443,7 @@ test("failed final-page deduplication rolls back and keeps the original paginati
         sql.startsWith(
           "UPDATE personal_finance_transactions SET duplicate_of_id",
         ) &&
-        ++collapses === 2
+        ++collapses === 1
       )
         throw new Error("Simulated deduplication failure");
     },
@@ -1454,9 +1453,6 @@ test("failed final-page deduplication rolls back and keeps the original paginati
     /Simulated deduplication failure/,
   );
   assert.deepEqual(harness.lifecycle, [
-    "begin",
-    "commit",
-    "release",
     "begin",
     "commit",
     "release",
@@ -1474,9 +1470,116 @@ test("failed final-page deduplication rolls back and keeps the original paginati
   );
 });
 
+test("a changing bank feed restarts the complete pagination update from the saved cursor", async (t) => {
+  const requestedCursors = [];
+  bankEnvironment(t, async (url, options) => {
+    if (url.endsWith("/accounts/balance/get")) return bankSyncResponse(url);
+    const { cursor } = JSON.parse(options.body);
+    requestedCursors.push(cursor);
+    if (requestedCursors.length === 2) return response({
+      error_code: "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION",
+      error_message: "Underlying transaction data changed during pagination.",
+    }, 400);
+    const complete = requestedCursors.length === 4;
+    return bankSyncResponse(url, {
+      added: [importedPageTransaction(requestedCursors.length === 1 ? "vanished-authorization"
+        : complete ? "second-charge" : "first-charge")],
+      next_cursor: complete ? "completed-cursor" : "first-page-cursor",
+      has_more: !complete,
+    });
+  });
+  const { api, queries } = syncBackend({ onQuery(sql) {
+    if (sql.startsWith("SELECT id, institution_name, status")) return [{
+      id: 3, status: "active", institution_name: "Bank",
+      encrypted_access_token: encryptedToken("sync-token"), sync_cursor: "saved-cursor",
+    }];
+    if (sql.startsWith("SELECT status, sync_cursor FROM personal_finance_connections"))
+      return [{ status: "active", sync_cursor: "saved-cursor" }];
+  } });
+  const result = await api.syncFinanceConnection(3);
+  assert.deepEqual(requestedCursors, ["saved-cursor", "first-page-cursor", "saved-cursor", "first-page-cursor"]);
+  assert.deepEqual(result.transactions, { added: 2, modified: 0, removed: 0 },
+    "replayed pages are not counted twice");
+  const insertedIds = queries.filter(({ sql }) => sql.startsWith("INSERT INTO personal_finance_transactions"))
+    .map(({ params }) => params[7]);
+  assert.deepEqual(insertedIds, ["first-charge", "second-charge"],
+    "transactions from a discarded update cannot leak into saved history");
+  const published = queries.filter(({ sql }) => sql.startsWith("UPDATE personal_finance_connections SET sync_cursor"));
+  assert.equal(published.length, 1);
+  assert.equal(published[0].params[0], "completed-cursor");
+  assert.equal(published[0].inTransaction, true);
+  assert.ok(!queries.some(({ sql }) => sql.includes("status = 'needs_sync'")));
+});
+
+test("repeated pagination mutations are bounded and leave the last complete cursor unchanged", async (t) => {
+  let requests = 0;
+  bankEnvironment(t, async (url) => {
+    if (url.endsWith("/accounts/balance/get")) return bankSyncResponse(url);
+    requests += 1;
+    return response({
+      error_code: "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION",
+      error_message: "Feed keeps changing.",
+    }, 400);
+  });
+  const { api, queries } = syncBackend();
+  await assert.rejects(api.syncFinanceConnection(3), (error) =>
+    error.providerCode === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION");
+  assert.equal(requests, 3);
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("UPDATE personal_finance_connections SET sync_cursor")));
+  assert.ok(queries.some(({ sql }) => sql.includes("status = 'needs_sync'")));
+});
+
+test("non-pagination transaction errors are not automatically replayed", async (t) => {
+  let requests = 0;
+  bankEnvironment(t, async (url) => {
+    if (url.endsWith("/accounts/balance/get")) return bankSyncResponse(url);
+    requests += 1;
+    if (requests === 1) return bankSyncResponse(url, {
+      added: [importedPageTransaction("uncommitted-first-page")], next_cursor: "page-1", has_more: true,
+    });
+    return response({ error_code: "ITEM_LOGIN_REQUIRED", error_message: "Reconnect your bank." }, 400);
+  });
+  const { api, queries } = syncBackend();
+  await assert.rejects(api.syncFinanceConnection(3), (error) => error.providerCode === "ITEM_LOGIN_REQUIRED");
+  assert.equal(requests, 2);
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("INSERT INTO personal_finance_transactions")),
+    "a later provider failure cannot leave partial transaction imports behind");
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("UPDATE personal_finance_connections SET sync_cursor")));
+});
+
+test("a concurrent completed sync cannot be overwritten by an older fetched update", async (t) => {
+  bankEnvironment(t, (url) => bankSyncResponse(url, {
+    added: [importedPageTransaction("stale-charge")],
+  }));
+  const { api, queries, lifecycle } = syncBackend({ onQuery(sql) {
+    if (sql.startsWith("SELECT status, sync_cursor FROM personal_finance_connections"))
+      return [{ status: "active", sync_cursor: "newer-completed-cursor" }];
+  } });
+  await assert.rejects(api.syncFinanceConnection(3), /synced by another request/);
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("INSERT INTO personal_finance_transactions")));
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("UPDATE personal_finance_connections SET sync_cursor")));
+  assert.equal(lifecycle.at(-2), "rollback");
+});
+
+test("excessive provider pagination is bounded without changing saved transactions", async (t) => {
+  let requests = 0;
+  bankEnvironment(t, (url) => {
+    if (url.endsWith("/accounts/balance/get")) return bankSyncResponse(url);
+    requests += 1;
+    return bankSyncResponse(url, { next_cursor: `page-${requests}`, has_more: true });
+  });
+  const { api, queries } = syncBackend();
+  await assert.rejects(api.syncFinanceConnection(3), /exceeds the import limit/);
+  assert.equal(requests, 1001);
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("INSERT INTO personal_finance_transactions")));
+  assert.ok(!queries.some(({ sql }) => sql.startsWith("UPDATE personal_finance_connections SET sync_cursor")));
+});
+
 function planRefreshBackend(connections) {
   return syncBackend({
     onQuery(sql, params) {
+      if (sql.startsWith("SELECT status, sync_cursor FROM personal_finance_connections"))
+        return [{ status: "active", sync_cursor: `cursor-${params[0]}` }];
       if (
         sql.startsWith(
           "SELECT id, provider, status FROM personal_finance_connections",

@@ -742,6 +742,10 @@ export default function FinanceAppClient({
   const document = state.document;
   const rate = state.exchangeRate.rate;
   const accounts = activity.accounts || [];
+  const hasBankConnections = (activity.connections || []).some(
+    (connection) => ["plaid", "brankas"].includes(connection.provider) &&
+      !["disconnected", "superseded"].includes(connection.status),
+  );
   const accountAllocations = useMemo(
     () => getFinanceAccountAllocations(document, accounts, rate, today),
     [document, accounts, rate, today],
@@ -881,7 +885,7 @@ export default function FinanceAppClient({
     if (!activity.configured) return;
     const refreshVisible = () => {
       if (window.document.visibilityState === "visible")
-        return tab === "plans" ? refreshPlanBanks(false) : loadActivity();
+        return refreshActivity();
     };
     refreshVisible();
     window.addEventListener("focus", refreshVisible);
@@ -892,7 +896,7 @@ export default function FinanceAppClient({
       window.document.removeEventListener("visibilitychange", refreshVisible);
       clearInterval(timer);
     };
-  }, [tab, plan?.id, activity.configured]);
+  }, [tab, plan?.id, activity.configured, hasBankConnections]);
 
   useEffect(() => {
     const onPop = () => {
@@ -1058,6 +1062,11 @@ export default function FinanceAppClient({
     } finally {
       bankRefreshRequest.current = null;
     }
+  }
+  function refreshActivity(force = false) {
+    return tab === "plans" || hasBankConnections
+      ? refreshPlanBanks(force)
+      : loadActivity();
   }
   function changeMonth(month) {
     if (!MONTH_PATTERN.test(month)) return;
@@ -1609,21 +1618,28 @@ export default function FinanceAppClient({
                 </div>
                 <Button
                   icon="refresh"
-                  onClick={() => loadActivity()}
-                  disabled={activityLoading}
+                  onClick={() => refreshActivity(true)}
+                  disabled={activityLoading || bankRefreshing}
                 >
-                  {activityLoading ? "Refreshing…" : "Refresh activity"}
+                  {activityLoading || bankRefreshing ? "Refreshing…" : "Refresh activity"}
                 </Button>
               </div>
+              {hasBankConnections && (
+                <p className="fp-inline-note" role="status">
+                  {bankRefreshing
+                    ? "Syncing connected banks and importing available transactions…"
+                    : "Connected banks sync on open, when you return, and every five minutes. New charges appear when the bank makes them available to the connection."}
+                </p>
+              )}
               {activity.warning && (
                 <div className="fp-alert fp-alert-warning" role="status">
                   {activity.warning}
                 </div>
               )}
-              {activityError && (
+              {(activityError || bankRefreshError) && (
                 <div className="fp-alert fp-alert-error" role="alert">
-                  {activityError}
-                  <Button variant="text" onClick={() => loadActivity()}>
+                  {activityError || bankRefreshError}
+                  <Button variant="text" onClick={() => refreshActivity(true)} disabled={activityLoading || bankRefreshing}>
                     Try again
                   </Button>
                 </div>

@@ -52,6 +52,21 @@ const row = (extra = {}) => ({ id: "bill:internet:2026-11-20", date: "2026-11-20
 const render = (rows, extra = {}) => renderToStaticMarkup(createElement(Table, { plan, rows, accounts, today, ...extra }));
 const plain = (html) => html.replace(/<[^>]*>/g, "");
 const amountCells = (html) => [...html.matchAll(/<td class="fpt-amount [^"]*">(.*?)<\/td>/g)].map((match) => match[1]);
+
+test("a bill matched with a different bank amount shows its estimate and the actual charge", () => {
+  for (const pending of [false, true]) {
+    const charge = row({ id: "transaction:45", date: "2026-11-17", source: pending ? "bill" : "transaction",
+      description: "Railway (webapp)", amount: 10.84, usd: -10.84,
+      scheduledAmount: 10, amountDifference: 0.84, completed: !pending, bankPending: pending,
+      pendingTransactions: pending ? [{ merchant: "Railway", amount: 10.84 }] : [] });
+    const html = render([charge]);
+    assert.match(plain(html), /Bill estimate \$10\.00 · Bank amount \$10\.84/);
+    assert.match(plain(html), pending ? /Pending at bank/ : /Done/);
+    assert.equal(amountCells(html)[0], "-$10.84");
+  }
+  assert.doesNotMatch(plain(render([row()])), /Bill estimate/);
+});
+
 function find(node, predicate) {
   if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
   if (node && typeof node === "object") return predicate(node) ? node : find(node.props?.children, predicate);

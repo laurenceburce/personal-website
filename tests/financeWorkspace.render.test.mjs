@@ -2279,7 +2279,7 @@ test("manual account balances refresh on focus and periodically outside the plan
     const effects = [];
     const renderWorkspace = workspaceHarness(props, effects);
     renderWorkspace();
-    const refreshEffect = effects.find(({ dependencies }) => dependencies?.length === 3 && dependencies[0] === tab && dependencies[2] === true);
+    const refreshEffect = effects.find(({ dependencies }) => dependencies?.length === 4 && dependencies[0] === tab && dependencies[2] === true);
     assert.ok(refreshEffect, `${tab} subscribes to live account refreshes`);
     const originalWindow = globalThis.window;
     const originalFetch = globalThis.fetch;
@@ -2329,6 +2329,107 @@ test("manual account balances refresh on focus and periodically outside the plan
       globalThis.clearInterval = originalClearInterval;
     }
   }
+});
+
+test("connected-account views sync banks before loading pending and posted transactions on open, focus, and interval", async () => {
+  for (const tab of ["transactions", "home", "accounts"]) {
+    const props = fixture(tab, 0, { bills: [] }, {
+      connections: [{ id: 3, provider: "plaid", status: "active" }],
+    });
+    const effects = [];
+    const renderWorkspace = workspaceHarness(props, effects);
+    renderWorkspace();
+    const refreshEffect = effects.find(({ dependencies }) => dependencies?.length === 4 && dependencies[0] === tab);
+    const originalWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    const originalInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    const listeners = new Map();
+    const requests = [];
+    let periodic;
+    let cleanup;
+    let synced = 0;
+    const charge = { id: 45, date: "2026-11-02", kind: "expense", amount: 10.84, currency: "USD",
+      merchant: "Railway", provider: "plaid", accountId: 3 };
+    globalThis.window = { document: { visibilityState: "visible",
+      addEventListener(name, handler) { listeners.set(name, handler); },
+      removeEventListener(name) { listeners.delete(name); } },
+      addEventListener(name, handler) { listeners.set(name, handler); },
+      removeEventListener(name) { listeners.delete(name); } };
+    globalThis.setInterval = (handler, delay) => { assert.equal(delay, 5 * 60 * 1000); periodic = handler; return 82; };
+    globalThis.clearInterval = (timer) => assert.equal(timer, 82);
+    globalThis.fetch = async (url, options) => {
+      requests.push(url);
+      if (url === "/api/finance") {
+        const action = JSON.parse(options.body);
+        assert.deepEqual(action, { action: "refreshPlanBankData", data: { force: false } });
+        synced++;
+        return { ok: true, json: async () => ({ result: { syncedConnections: [3], errors: [] } }) };
+      }
+      assert.ok(synced > 0, "bank synchronization happens before reading its stored activity");
+      if (url.startsWith("/api/finance/activity")) return { ok: true, json: async () => ({ ...props.initialActivity,
+        transactions: [{ ...charge, pending: synced === 1 }] }) };
+      if (url.startsWith("/api/finance/plan-activity")) return { ok: true, json: async () => props.initialPlanActivity };
+      throw new Error(`Unexpected refresh request: ${url}`);
+    };
+    const source = () => findElement(renderWorkspace(), (node) => node.type?.name ===
+      ({ transactions: "TransactionsPanel", home: "FinanceOverview", accounts: "BankAccountsPanel" })[tab]).props.activity;
+    try {
+      cleanup = refreshEffect.run();
+      // Focus shares the in-flight open refresh instead of starting a second bank sync.
+      await listeners.get("focus")();
+      assert.equal(synced, 1);
+      assert.equal(source().transactions[0].pending, true);
+      await listeners.get("focus")();
+      assert.equal(synced, 2);
+      assert.equal(source().transactions[0].pending, false);
+      await periodic();
+      assert.equal(synced, 3);
+      window.document.visibilityState = "hidden";
+      await periodic();
+      assert.equal(synced, 3, "hidden views do not request a bank sync");
+      assert.equal(requests[0], "/api/finance");
+      cleanup();
+      cleanup = null;
+      assert.equal(listeners.size, 0);
+    } finally {
+      cleanup?.();
+      globalThis.window = originalWindow;
+      globalThis.fetch = originalFetch;
+      globalThis.setInterval = originalInterval;
+      globalThis.clearInterval = originalClearInterval;
+    }
+  }
+});
+
+test("Refresh activity forces a connected-bank sync and exposes failures while retaining saved transactions", async () => {
+  const receipt = { id: 45, date: "2026-11-02", kind: "expense", amount: 10.84, currency: "USD",
+    merchant: "Railway", provider: "plaid", accountId: 3, pending: true };
+  const props = fixture("transactions", 0, { bills: [] }, {
+    connections: [{ id: 3, provider: "plaid", status: "active" }], transactions: [receipt],
+  });
+  const renderWorkspace = workspaceHarness(props);
+  const originalFetch = globalThis.fetch;
+  let syncs = 0;
+  globalThis.fetch = async (url, options) => {
+    if (url === "/api/finance") {
+      syncs++;
+      assert.deepEqual(JSON.parse(options.body), { action: "refreshPlanBankData", data: { force: true } });
+      return { ok: true, json: async () => ({ result: { errors: [{ message: "Bank sync failed. Try again." }] } }) };
+    }
+    if (url.startsWith("/api/finance/activity")) return { ok: true, json: async () => props.initialActivity };
+    if (url.startsWith("/api/finance/plan-activity")) return { ok: true, json: async () => props.initialPlanActivity };
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  try {
+    await findElement(renderWorkspace(), (node) => node.type?.name === "Button" && node.props.children === "Refresh activity").props.onClick();
+    const tree = renderWorkspace();
+    assert.match(plain(renderToStaticMarkup(tree)), /Bank sync failed\. Try again\./);
+    assert.deepEqual(findElement(tree, (node) => node.type?.name === "TransactionsPanel").props.activity.transactions, [receipt]);
+    assert.equal(syncs, 1);
+    await findElement(tree, (node) => node.type?.name === "Button" && node.props.children === "Try again").props.onClick();
+    assert.equal(syncs, 2, "retry requests a fresh sync rather than reloading stale records only");
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test("workspace live projections follow refreshed accounts despite legacy captured openings", () => {

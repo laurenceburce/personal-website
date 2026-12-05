@@ -746,6 +746,8 @@ export default function FinancePlannerTable({
                 {[...new Set((row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean))].join(" · ") || "Bank charge"} · Pending at bank
               </small>}
               {row.bankPendingRemoved && <small className="fpt-pending-evidence">The bank removed its pending charge. Review this entry before recording it.</small>}
+              {Number.isFinite(row.amountDifference) && Number.isFinite(row.scheduledAmount) && Math.abs(row.amountDifference) > 0.01 &&
+                <small className="fpt-pending-evidence">Bill estimate {money(row.scheduledAmount, row.currency)} · Bank amount {money(row.amount, row.currency)}</small>}
               <CardPaymentDetails row={row}/>
               {!row.isOpeningBalance && currentRow && <span className="fpt-today-tag">{isToday ? "Latest today" : row.date < today ? "Latest activity" : "Next up"}</span>}
             </td>

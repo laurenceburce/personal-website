@@ -954,7 +954,7 @@ export function TransactionsPanel({
         <header className="fa-section-header">
           <div>
             <h2>Transaction history</h2>
-            <p>One-time entries and bank imports, in one place.</p>
+            <p>One-time entries and connected-account transactions, including pending and posted bank imports.</p>
           </div>
           <ActionButton
             primary
@@ -1225,7 +1225,9 @@ export function TransactionsPanel({
       </div>
       <p className="fa-footnote">
         Posted totals exclude pending entries, future dates, transfers, and loan
-        payments. These entries still appear in history. Manual entries don’t
+        payments. These entries still appear in history. Pending charges appear
+        only when supplied by your bank and update when they post. Use Refresh
+        activity to sync connected accounts. Manual entries don’t
         automatically match or replace bank imports.
       </p>
     </section>
