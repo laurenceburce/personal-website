@@ -338,6 +338,19 @@ test("manual transaction edits hold the ownership lock until commit so planner a
     .every(({ inTransaction }) => inTransaction));
 });
 
+test("audited statement adjustments reject manual edit and delete API requests", async (t) => {
+  bankEnvironment(t);
+  const { api, queries } = backend((sql) => sql.startsWith("SELECT id, external_provider") ? [{
+    id: 40, source_plan_id: null, plan_generated: 0,
+    plan_record_json: JSON.stringify({ statementReconciliation: { operationId: "statement-fix", statementDate: "2026-12-06" } }),
+  }] : []);
+  await assert.rejects(api.updateFinanceTransaction(40, { date: "2026-12-06", kind: "income", accountId: null,
+    category: "Other", merchant: "Changed", note: "", amount: 1, currency: "PHP" }),
+    (error) => error.status === 409 && /balance adjustments are read-only/.test(error.message));
+  await assert.rejects(api.deleteFinanceTransaction(40), (error) => error.status === 409);
+  assert.ok(!queries.some(({ sql }) => /^(UPDATE|DELETE FROM) personal_finance_transactions/.test(sql)));
+});
+
 test("manual receipt deletes and failed edits release transactional ownership locks", async (t) => {
   bankEnvironment(t);
   for (const operation of ["delete", "failure"]) {

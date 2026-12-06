@@ -15,6 +15,25 @@ const manual = (id, type, balance, currency = "PHP") => ({ id, account_type: typ
 const bank = (id, balance = 1000) => ({ id, account_type: "checking", currency: "PHP", current_balance: balance,
   external_provider: "plaid", external_account_id: `bank-${id}` });
 
+test("audited statement adjustments keep their native balance and identity through planner refresh and deletion", async () => {
+  const marker = { operationId: "statement-fix", statementDate: "2026-11-17" };
+  const adjustment = { id: 90, account_id: 37, transaction_date: today, kind: "income", amount: 4655.73,
+    currency: "PHP", merchant: "Statement balance adjustment", category: "Statement reconciliation",
+    plan_record_json: JSON.stringify({ statementReconciliation: marker }) };
+  assert.deepEqual(financePlanTransactionMetadata(adjustment), { statementReconciliation: marker });
+  const document = livePlanner([entry({ id: "same", kind: "income", amount: 4655.73,
+    description: "Statement balance adjustment" })]);
+  const store = ledger([manual(37, "credit", 19113.23)], document, [adjustment]);
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows().find((row) => row.id === 90), adjustment,
+    "an equal planner receipt cannot adopt the audited correction");
+  assert.equal(store.rows().length, 2);
+  document.plans[0].entries = [];
+  await store.refresh(); await store.refresh();
+  assert.deepEqual(store.rows(), [adjustment]);
+  assert.equal(store.accounts()[0].nativeCurrentBalance, 14457.50);
+});
+
 // This ledger models stored rows and transactional rollback, rather than returning
 // canned successes: assertions inspect resulting account balances and bank records.
 function ledger(accounts, document, initial = []) {

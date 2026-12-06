@@ -12,6 +12,17 @@ const account = (id, type, balance, currency = "USD") => ({ id, name: `Account $
 const movement = (accountId, amount, currency = "USD", extra = {}) => ({ accountId, amount, currency, ...extra });
 const flow = (id, date, moves, extra = {}) => ({ id, date, source: "manual", kind: "expense", amount: 10, accountMovements: moves, ...extra });
 
+test("statement reconciliation credits retain their dated effect in reconstructed card balances", () => {
+  const marker = { operationId: "statement-fix", statementDate: "2026-12-01" };
+  const accounts = [account(37, "credit", 14457.50, "PHP")];
+  const history = [{ id: 39, date: "2026-12-05", accountId: 37, kind: "expense", amount: 100, currency: "PHP" },
+    { id: 40, date: "2026-12-06", accountId: 37, kind: "income", amount: 4655.73, currency: "PHP", statementReconciliation: marker }];
+  const rows = history.map((row) => ({ ...row, id: `transaction:${row.id}`, transactionId: row.id, source: "transaction", completed: true }));
+  const snapshots = withLivePlannerAccountSnapshots({ accounts, rows, today: "2026-12-06", historyTransactions: history,
+    historyFrom: "2026-12-05", historyThrough: "2026-12-06", historyComplete: true });
+  assert.deepEqual(snapshots.map((row) => row.accountBalanceSnapshot[0].balance), [19113.23, 14457.50]);
+});
+
 test("an already-received linked salary restores prior-day history without changing the bank balance or projecting the receipt twice", () => {
   const date = "2026-11-18";
   const received = { id: "received-payroll", date, description: "Salary", kind: "income", amount: 60,

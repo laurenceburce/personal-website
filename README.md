@@ -365,6 +365,9 @@ additional schedule and savings-target columns.
   Use **Edit account** on a manual account or card to change its name, type,
   or current native balance. Balance corrections adjust the starting balance and retain transaction history;
   card statement details and automatic payment settings stay separate.
+  Statement reconciliation entries appear as read-only **Balance adjustments**.
+  They correct tracked card debt without counting as income, spending, or a card
+  payment. Purchases outside the issued statement remain part of current debt.
   Credit cards separate the current balance owed from the closed statement,
   due date, minimum payment, and automatic payment date. **Charges to this card**
   shows assigned bills with their next native charge amounts and dates; those

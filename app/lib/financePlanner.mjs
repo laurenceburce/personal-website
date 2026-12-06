@@ -6,6 +6,16 @@ import { billAmountVarianceMatches } from "./financeBillMatch.mjs";
 const DAY_MS = 86_400_000;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Audited balance corrections affect the ledger without recording a payment. */
+export function isStatementReconciliationTransaction(transaction) {
+  if (transaction?.statementReconciliation) return true;
+  try {
+    const details = typeof transaction?.plan_record_json === "string"
+      ? JSON.parse(transaction.plan_record_json) : transaction?.plan_record_json;
+    return Boolean(details?.statementReconciliation);
+  } catch { return false; }
+}
+
 function number(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -582,13 +592,13 @@ function billMatchAssignmentAllows(forecast, transaction) {
 }
 
 function exactPlanTransaction(forecast, transaction) {
-  return forecast.source === "manual" && forecast.planId != null && transaction.planId != null &&
+  return !isStatementReconciliationTransaction(transaction) && forecast.source === "manual" && forecast.planId != null && transaction.planId != null &&
     transaction.planRowId != null && String(forecast.planId) === String(transaction.planId) &&
     String(forecast.id) === String(transaction.planRowId);
 }
 
 function scheduledPlanTransaction(forecast, transaction) {
-  return billMatchAssignmentAllows(forecast, transaction) && forecast.planId != null && transaction.planId != null && transaction.planScheduledRowId != null &&
+  return !isStatementReconciliationTransaction(transaction) && billMatchAssignmentAllows(forecast, transaction) && forecast.planId != null && transaction.planId != null && transaction.planScheduledRowId != null &&
     String(forecast.planId) === String(transaction.planId) && String(forecast.id) === String(transaction.planScheduledRowId);
 }
 
@@ -600,7 +610,7 @@ function unpaidForecastAmount(forecast, paid, amount = forecast.amount) {
 }
 
 export function forecastMatchesTransaction(forecast, transaction) {
-  if (transaction.pending) return false;
+  if (transaction.pending || isStatementReconciliationTransaction(transaction)) return false;
   if (!billMatchAssignmentAllows(forecast, transaction)) return false;
   if (forecast.partialPayment && scheduledPlanTransaction(forecast, transaction)) return false;
   if (
@@ -793,7 +803,7 @@ export function getPlanOpening(plan, accounts = [], document = {}) {
 }
 
 const transferTransaction = (row) =>
-  /^(?:transfer(?: in| out)?|internal transfer|account transfer|loan payments?)$/i.test(
+  !isStatementReconciliationTransaction(row) && /^(?:transfer(?: in| out)?|internal transfer|account transfer|loan payments?)$/i.test(
     String(row.category || "").trim(),
   );
 
@@ -843,7 +853,7 @@ function creditCardPayments(statement, transactions, today, consumedDebits, stat
       if (seen.has(String(transaction.id))) return false;
       seen.add(String(transaction.id));
     }
-    return !transaction.pending && inStatement(transaction.date, transaction) && transaction.currency === account.currency &&
+    return !isStatementReconciliationTransaction(transaction) && !transaction.pending && inStatement(transaction.date, transaction) && transaction.currency === account.currency &&
       Number.isFinite(Number(transaction.amount)) && Number(transaction.amount) > 0;
   });
   const paymentDescription = (row) => /\b(payment|payments|autopay|autopayment)\b/.test(normalizedDescription(
@@ -1417,6 +1427,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
   const creditAccountIds = new Set((options.accounts || []).filter((account) =>
     (account.type || account.account_type) === "credit").map((account) => Number(account.id)));
   const cardPaymentTransactions = [...(options.transactions || []), ...(options.matchingTransactions || []), ...(options.creditCardPaymentTransactions || [])]
+    .filter((transaction) => !isStatementReconciliationTransaction(transaction))
     .map((transaction) => {
       const assignment = options.billMatchAssignments?.get(String(transaction.transactionId ?? transaction.id));
       return { ...transaction, ...(assignment == null ? {} : { billMatchRowId: String(assignment) }) };
@@ -1873,6 +1884,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
         category: transaction.category || "",
         note: transaction.note || "",
         provider: transaction.provider || "",
+        ...(transaction.statementReconciliation ? { statementReconciliation: transaction.statementReconciliation } : {}),
         ...(varianceAssignments.has(String(transaction.id)) ? { billVarianceRowId: varianceAssignments.get(String(transaction.id)) } : {}),
         accountName: transaction.accountName || "",
         accountType: transaction.accountType || "",
@@ -1927,7 +1939,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
   );
   // Completion checks always see posted records, even when their cash flows are
   // excluded from this hypothetical ledger by the plan's display setting.
-  const completionActual = actual;
+  const completionActual = actual.filter((transaction) => !isStatementReconciliationTransaction(transaction));
   const visibleActual = plan.includeTransactions === false ? [] : actual.filter((transaction) => !transaction.matchingOnly);
   const explicitlyPaidForecasts = new Set();
   const linkedSchedules = new Map();

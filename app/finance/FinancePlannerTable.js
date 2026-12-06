@@ -732,6 +732,7 @@ export default function FinancePlannerTable({
                 </FinancePlannerRowActions>}
               </div>
                 {row.isOpeningBalance ? <span className="fpt-status-pill">Start</span>
+                  : row.statementReconciliation ? <span className="fpt-status-pill">Balance adjustment</span>
                   : row.bankPending ? <span className="fpt-status-pill fpt-status-pending">Pending</span>
                   : row.bankPendingRemoved ? <span className="fpt-status-pill fpt-status-review">Review</span>
                   : done ? <span className="fpt-status-pill fpt-status-done">{row.source === "creditCardDue" && row.awaitingBankSync ? "Recorded" : "Done"}</span>

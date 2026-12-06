@@ -27,6 +27,18 @@ const insights = (options = {}) =>
     ...options,
   });
 
+test("statement balance adjustments stay in history without becoming income or spending", () => {
+  const marker = { operationId: "statement-fix", statementDate: "2026-11-01" };
+  const result = insights({ activity: { transactions: [transaction(1, "income", 4655.73, "PHP", "2026-11-02", {
+    merchant: "Statement balance adjustment", category: "Statement reconciliation", statementReconciliation: marker,
+  }), transaction(2, "expense", 12)] } });
+  assert.equal(result.income, 0);
+  assert.equal(result.expenses, 12);
+  assert.equal(result.transactionCount, 1);
+  assert.equal(result.series.at(-1).income, 0);
+  assert.equal(result.recentTransactions.length, 2);
+});
+
 const paydayBill = (id, amount, currency = "PHP") => ({
   id,
   name: id,

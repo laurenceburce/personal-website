@@ -964,7 +964,7 @@ function isCloseAmount(firstAmount, secondAmount) {
 }
 
 function scoreRecurringBillTransaction(bill, transaction, exchangeRate, month) {
-  if (transaction.kind !== "expense" || transaction.pending) return null;
+  if (transaction.kind !== "expense" || transaction.pending || transaction.statementReconciliation) return null;
 
   const expectedAmountUsd = billAmountUsd(bill, exchangeRate);
   const actualAmountUsd = transactionAmountUsd(transaction, exchangeRate);
@@ -1630,6 +1630,7 @@ export async function getFinanceDashboard({ month } = {}) {
         t.external_transaction_id,
         t.external_pending_transaction_id,
         t.pending,
+        t.plan_record_json,
         t.created_at,
         t.updated_at,
         a.name AS account_name,
@@ -1663,6 +1664,7 @@ export async function getFinanceDashboard({ month } = {}) {
         t.external_transaction_id,
         t.external_pending_transaction_id,
         t.pending,
+        t.plan_record_json,
         t.created_at,
         t.updated_at,
         a.name AS account_name,
@@ -1727,6 +1729,7 @@ export async function getFinanceDashboard({ month } = {}) {
       FROM personal_finance_transactions
       WHERE duplicate_of_id IS NULL AND is_provider_removed = 0 AND pending = 0 AND transaction_date >= ?
         AND transaction_date < ? AND transaction_date <= ?
+        AND CASE WHEN JSON_VALID(plan_record_json) THEN JSON_EXTRACT(plan_record_json, '$.statementReconciliation') IS NULL ELSE TRUE END
       GROUP BY budget_month
       ORDER BY budget_month ASC
     `,
@@ -1827,7 +1830,7 @@ export async function getFinanceDashboard({ month } = {}) {
   }).filter(Boolean);
 
   const transactions = transactionRows.map(mapTransaction);
-  const postedTransactions = transactions.filter((transaction) => !transaction.pending && transaction.date <= currentDate);
+  const postedTransactions = transactions.filter((transaction) => !transaction.pending && !transaction.statementReconciliation && transaction.date <= currentDate);
   const allTransactions = allTransactionRows.map(mapTransaction);
   const budgets = budgetRows.map((row) => ({
     id: Number(row.id),
@@ -2186,6 +2189,8 @@ async function requireManualTransaction(pool, transactionId) {
     [transactionId],
   );
   if (!rows.length) throw appError("Transaction was not found.", 404);
+  if (financePlanTransactionMetadata(rows[0]).statementReconciliation)
+    throw appError("Audited statement balance adjustments are read-only.", 409);
   let detached = false;
   try { detached = Boolean((typeof rows[0].plan_record_json === "string" ? JSON.parse(rows[0].plan_record_json) : rows[0].plan_record_json)?.detached); } catch { /* Keep malformed receipts protected. */ }
   if (rows[0].source_plan_id && !(rows[0].plan_generated && detached))

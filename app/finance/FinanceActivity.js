@@ -551,6 +551,8 @@ export function QuickTransactionForm({
             : current.category,
     }));
 
+  if (transaction?.statementReconciliation)
+    return <p className="fa-info">This audited statement balance adjustment is read only.</p>;
   if (transaction?.provider)
     return (
       <p className="fa-info">
@@ -1110,7 +1112,7 @@ export function TransactionsPanel({
                             </small>
                             <div className="fa-tags">
                               <span>
-                                {row.provider ? "Bank import" : row.planDetached ? "Recorded transaction" : row.planId ? "Budget Plan" : "One-time"}
+                                {row.statementReconciliation ? "Balance adjustment" : row.provider ? "Bank import" : row.planDetached ? "Recorded transaction" : row.planId ? "Budget Plan" : "One-time"}
                               </span>
                               {row.awaitingBankSync && <span className="fa-tag-pending">Awaiting bank match</span>}
                               {row.pending ? (
@@ -1159,7 +1161,12 @@ export function TransactionsPanel({
                       </td>
                       <td data-label="Actions">
                         <div className="fa-row-actions">
-                          {row.planId && !row.planDetached && !row.provider ? (
+                          {row.statementReconciliation ? (
+                            <span className="fa-import-lock" title="Audited statement balance adjustment, read only">
+                              <ActivityIcon name="lock" size={14} />
+                              <span className="fa-sr-only">Balance adjustment, read only</span>
+                            </span>
+                          ) : row.planId && !row.planDetached && !row.provider ? (
                             <ActionButton disabled={!onReviewPlan} onClick={() => onReviewPlan?.(row.planId)}>
                               View plan
                             </ActionButton>

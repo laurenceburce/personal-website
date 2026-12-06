@@ -2,6 +2,7 @@ import {
   billOccurrences,
   convert,
   getSummary,
+  isStatementReconciliationTransaction,
   localDate,
   roundMoney,
 } from "./financePlanner.mjs";
@@ -67,6 +68,7 @@ export function getFinanceInsights({
   );
   const actualTransactions = supportedTransactions.filter(
     (transaction) =>
+      !isStatementReconciliationTransaction(transaction) &&
       !transaction.pending &&
       transaction.date <= today &&
       transaction.date >= historyStart &&

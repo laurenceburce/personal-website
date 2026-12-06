@@ -6,6 +6,7 @@ export const PLAN_ROW_CATEGORIES = [
   { key: "reserve", label: "Annual reserves" },
   { key: "income", label: "Income" },
   { key: "expense", label: "Expenses" },
+  { key: "adjustment", label: "Balance adjustments" },
 ];
 
 const categories = new Map(PLAN_ROW_CATEGORIES.map((category) => [category.key, category]));
@@ -82,6 +83,7 @@ export function getPlannerTransactionLabel(row, accounts = []) {
 }
 
 export function getPlanRowCategory(row) {
+  if (row.statementReconciliation) return categories.get("adjustment");
   const matched = row.matchedForecast;
   // Recorded activity keeps the category of the scheduled item it replaces.
   const source = row.source === "transaction"

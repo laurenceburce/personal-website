@@ -53,6 +53,15 @@ const render = (rows, extra = {}) => renderToStaticMarkup(createElement(Table, {
 const plain = (html) => html.replace(/<[^>]*>/g, "");
 const amountCells = (html) => [...html.matchAll(/<td class="fpt-amount [^"]*">(.*?)<\/td>/g)].map((match) => match[1]);
 
+test("statement adjustments show a distinct balance label without edit or delete actions", () => {
+  const html = render([row({ id: "transaction:40", transactionId: 40, source: "transaction", date: today,
+    kind: "income", amount: 4655.73, currency: "PHP", accountId: 37, completed: true,
+    description: "Statement balance adjustment", statementReconciliation: { operationId: "statement-fix", statementDate: today } })]);
+  assert.match(html, /Balance adjustment/);
+  assert.match(html, /fpt-category-adjustment/);
+  assert.doesNotMatch(html, /Edit Statement balance adjustment|Delete Statement balance adjustment/);
+});
+
 test("a bill matched with a different bank amount shows its estimate and the actual charge", () => {
   for (const pending of [false, true]) {
     const charge = row({ id: "transaction:45", date: "2026-11-17", source: pending ? "bill" : "transaction",

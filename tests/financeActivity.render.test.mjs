@@ -200,6 +200,17 @@ const tableProps = {
   onDelete() {},
 };
 
+test("audited statement adjustments are labeled and protected from transaction editing", () => {
+  const adjustment = { id: 40, date: "2024-01-05", kind: "income", amount: 4655.73, currency: "PHP", accountId: 1,
+    merchant: "Statement balance adjustment", category: "Statement reconciliation",
+    statementReconciliation: { operationId: "statement-fix", statementDate: "2024-01-04" } };
+  const html = render(TransactionsPanel, { ...tableProps, activity: { ...activity, transactions: [adjustment] } });
+  assert.match(html, /Balance adjustment, read only/);
+  assert.doesNotMatch(html, /Edit Statement balance adjustment|Delete Statement balance adjustment/);
+  assert.match(render(QuickTransactionForm, { transaction: adjustment, accounts: [account], categories: [], onSave() {} }),
+    /audited statement balance adjustment is read only/);
+});
+
 test("quick add puts amount and description before optional details and retains manual-cash fallback", () => {
   const html = render(QuickTransactionForm, {
     accounts: [account],

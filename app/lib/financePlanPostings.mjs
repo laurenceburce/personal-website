@@ -1,4 +1,4 @@
-import { addDays, buildPlanRows, conversionReceivedAmount, entryOccurrences, forecastMatchesTransaction, localDate, roundMoney } from "./financePlanner.mjs";
+import { addDays, buildPlanRows, conversionReceivedAmount, entryOccurrences, forecastMatchesTransaction, isStatementReconciliationTransaction, localDate, roundMoney } from "./financePlanner.mjs";
 import { buildAccountPlan } from "./financeAccountPlan.mjs";
 import { mapFinanceActivityAccount } from "./financeActivity.mjs";
 import { orderPlanRows } from "./financePlanRowOrder.mjs";
@@ -28,7 +28,7 @@ const manualReceiptOriginal = (row) => ({
   description: row.merchant || "", category: row.category || "", note: row.note ?? "",
 });
 const tooManyMovements = () => Object.assign(new Error("The live planner contains more than 10,000 manual transactions through today. Shorten recurring schedules before saving."), { status: 400 });
-const ownGenerated = (row, plan) => plan && String(row.source_plan_id) === String(plan.id) && row.plan_generated &&
+const ownGenerated = (row, plan) => !isStatementReconciliationTransaction(row) && plan && String(row.source_plan_id) === String(plan.id) && row.plan_generated &&
   !providerRecord(row) && !parse(row.plan_record_json).detached;
 const eventKey = (row) => keyFor(row.source_plan_id, row.source_plan_row_id, "");
 const restartFor = (plan) => plan?.restart?.version === 1 ? plan.restart : null;
@@ -292,7 +292,7 @@ function reuseManualReceipts(document, primary, accounts, specs, transactions, t
   const automatic = specs.filter((spec) => spec.manualPlannerSource && spec.amount > 0);
   if (!automatic.length || !transactions.length) return;
   const scheduled = scheduledManualSpecs(document, primary, accounts, [], [], [], today, rate, frozenEvents);
-  const candidates = transactions.filter((row) => !providerRecord(row) && !ownGenerated(row, primary) && posted(row, today) &&
+  const candidates = transactions.filter((row) => !isStatementReconciliationTransaction(row) && !providerRecord(row) && !ownGenerated(row, primary) && posted(row, today) &&
     !restartReceipt(row, restartFor(primary)));
   const transaction = (row) => ({ date: dateOnly(row.posting_date || row.transaction_date),
     kind: row.kind, amount: Number(row.amount), currency: row.currency, accountId: Number(row.account_id),
@@ -634,6 +634,7 @@ export async function synchronizeFinancePlanPostings(connection, document, { tod
 }
 
 async function releasePosting(connection, row) {
+  if (isStatementReconciliationTransaction(row)) return;
   if (row.plan_generated && !providerRecord(row))
     await connection.query(`DELETE FROM personal_finance_transactions WHERE id = ? AND plan_generated = 1
       AND (external_provider IS NULL OR external_provider = '') AND (external_transaction_id IS NULL OR external_transaction_id = '')`, [Number(row.id)]);
@@ -667,9 +668,11 @@ export async function refreshFinancePlanPostings(database, currentDate) {
 }
 
 export function financePlanTransactionMetadata(row) {
-  if (!row.source_plan_id) return {};
   const details = parse(row.plan_record_json);
+  const adjustment = details.statementReconciliation ? { statementReconciliation: details.statementReconciliation } : {};
+  if (!row.source_plan_id) return adjustment;
   return {
+    ...adjustment,
     planId: row.source_plan_id, planRowId: row.source_plan_row_id,
     planScheduledRowId: details.planScheduledRowId || null,
     transferAccountId: details.transferAccountId || null,

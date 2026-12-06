@@ -25,6 +25,33 @@ import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
 const getSummary = (document, rate, asOf = "2026-11-02") =>
   summarize(document, rate, asOf);
 
+test("a statement correction remains ledger activity without paying a card statement or matching forecasts", () => {
+  const date = "2026-12-06";
+  const marker = { operationId: "statement-fix", statementDate: "2026-12-01" };
+  const adjustment = { id: 40, date, kind: "income", amount: 4655.73, currency: "PHP", accountId: 37,
+    merchant: "Statement balance adjustment", category: "Statement reconciliation", note: "Correcting payment history",
+    statementReconciliation: marker };
+  const card = { id: 37, name: "JCB", type: "credit", currency: "PHP", nativeCurrentBalance: 14457.50,
+    creditCardDue: { statementBalance: 9040.99, dueDate: "2026-12-22", lastStatementDate: "2026-12-01" } };
+  const obligations = getCreditCardObligations([card], { today: date, transactions: [adjustment] });
+  assert.equal(obligations[0].amount, 9040.99);
+  assert.equal(obligations[0].paidAmount, 0);
+  assert.deepEqual(obligations[0].paymentTransactionIds, []);
+  for (const source of ["bill", "salary", "manual"]) assert.equal(forecastMatchesTransaction({
+    id: "same", source, date, kind: "income", amount: adjustment.amount, currency: "PHP", accountId: 37,
+    description: adjustment.merchant,
+  }, adjustment), false);
+  const plan = { id: "live", startDate: date, endDate: "2026-12-22", entries: [], includeIncome: false,
+    includeTransactions: true, includeAnnualReserve: false, includeAllocations: false };
+  const rows = buildPlanRows(plan, { salary: {}, bills: [], allocations: [] }, 58, { today: date,
+    accounts: [card], transactions: [adjustment] });
+  const correction = rows.find((row) => row.transactionId === 40);
+  assert.deepEqual(correction.statementReconciliation, marker);
+  assert.equal(correction.amount, 4655.73);
+  assert.equal(correction.matchedForecast, undefined);
+  assert.equal(rows.find((row) => row.source === "creditCardDue").amount, 9040.99);
+});
+
 test("saved same-date order is applied before running cash balances while dates and ending funds remain unchanged", () => {
   const date = "2026-11-22";
   const document = { salary: {}, bills: [], allocations: [] };
