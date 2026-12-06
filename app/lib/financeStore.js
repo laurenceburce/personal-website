@@ -3,6 +3,7 @@ import mysql from "mysql2/promise";
 import { financePlanPendingMovementSql, financePlanTransactionMetadata, refreshFinancePlanPostings, synchronizeFinancePlanPostings } from "./financePlanPostings.mjs";
 import {
   financeActivityWindow,
+  financeCreditCardReconciliationSql,
   financeProviderStatus,
   mapFinanceActivityAccount,
   normalizeFinanceCreditCardDue,
@@ -274,6 +275,7 @@ export const ensureFinanceSchema = async () => {
           current_balance DECIMAL(13,2) NULL,
           available_balance DECIMAL(13,2) NULL,
           credit_card_due_json LONGTEXT NULL,
+          credit_card_balance_reconciliation_json LONGTEXT NULL,
           credit_card_due_status VARCHAR(16) NOT NULL DEFAULT 'unavailable',
           credit_card_autopay_enabled TINYINT(1) NOT NULL DEFAULT 0,
           credit_card_autopay_days_before_due TINYINT UNSIGNED NOT NULL DEFAULT 7,
@@ -393,6 +395,7 @@ export const ensureFinanceSchema = async () => {
         pool,
         "ALTER TABLE personal_finance_accounts ADD COLUMN credit_card_due_status VARCHAR(16) NOT NULL DEFAULT 'unavailable'",
       );
+      await runMigration(pool, "ALTER TABLE personal_finance_accounts ADD COLUMN credit_card_balance_reconciliation_json LONGTEXT NULL");
       await runMigration(
         pool,
         "ALTER TABLE personal_finance_accounts ADD COLUMN credit_card_autopay_enabled TINYINT(1) NOT NULL DEFAULT 0",
@@ -1155,6 +1158,7 @@ export async function getFinanceActivity({ month } = {}) {
         database.query(
           `
         SELECT a.*, c.institution_name, c.status AS connection_status,
+          ${financeCreditCardReconciliationSql("a", window.today)},
           ${financePlanPendingMovementSql("a", window.today)} AS plan_pending_movement,
           (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
            FROM personal_finance_transactions t
@@ -1603,6 +1607,7 @@ export async function getFinanceDashboard({ month } = {}) {
     `),
     pool.query(`
       SELECT a.*, c.institution_name, c.status AS connection_status,
+        ${financeCreditCardReconciliationSql("a", currentDate)},
         ${financePlanPendingMovementSql("a", currentDate)} AS plan_pending_movement,
         (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
          FROM personal_finance_transactions t WHERE t.account_id = a.id AND t.currency = a.currency

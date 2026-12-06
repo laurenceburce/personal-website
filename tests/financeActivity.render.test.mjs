@@ -449,6 +449,29 @@ test("credit cards show full statement amounts and dated dues separately from cu
   assert.match(html, /No accounts in this category/);
 });
 
+test("confirmed unpaid statement corrections show tracked debt and the unchanged native bank feed separately", () => {
+  const card = { ...bankAccounts[0], id: 32, name: "Venture X", type: "credit", nativeCurrentBalance: 2733.55,
+    bankReportedBalance: 1075.39, balanceReconciliation: { statementBalance: 1658.16, bankReportedBalance: 1075.39,
+      trackedBalance: 2733.55, adjustmentAmount: 1658.16 },
+    creditCardDueStatus: "current", creditCardDue: { statementBalance: 1658.16, dueDate: "2026-12-18" } };
+  const before = structuredClone(card);
+  const renderCard = (account) => render(BankAccountsPanel, { activity: { ...bankActivity, accounts: [account] }, currency: "PHP", rate: 63 });
+  const html = renderCard(card);
+  assert.match(html, /Balance owed[\s\S]*?\$2,733\.55/);
+  assert.match(html, /Includes \$1,658\.16 confirmed unpaid statement\. Bank feed reports \$1,075\.39 before this correction\./);
+  assert.match(html, /Statement balance[\s\S]*?\$1,658\.16/);
+  assert.doesNotMatch(html, /Bank balance update|Statement balance adjustment|payment recorded|statement paid/i);
+  assert.deepEqual(card, before);
+  const partial = renderCard({ ...card, nativeCurrentBalance: 1900, balanceReconciliation: {
+    ...card.balanceReconciliation, trackedBalance: 1900, adjustmentAmount: 824.61,
+  } });
+  assert.match(partial, /Includes \$824\.61 confirmed unpaid statement/);
+  assert.doesNotMatch(partial, /Includes \$1,658\.16/);
+  for (const account of [{ ...card, balanceReconciliation: null },
+    { ...card, balanceReconciliation: { ...card.balanceReconciliation, adjustmentAmount: 0 } },
+    { ...card, isLinked: false }]) assert.doesNotMatch(renderCard(account), /before this correction|confirmed unpaid statement/);
+});
+
 test("missing statement data stays unavailable and stale statement data is labeled", () => {
   const renderCard = (extra) => render(BankAccountsPanel, {
     activity: {

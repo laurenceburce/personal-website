@@ -191,6 +191,44 @@ export function mergeFinanceCreditCardDue(previous, value) {
   return { due, status: retained || due.statementBalance == null || due.dueDate == null ? "stale" : "current" };
 }
 
+/** Evidence for an explicitly confirmed statement omitted from a bank balance. */
+export function financeCreditCardReconciliationSql(alias = "a", asOf = today()) {
+  if (!/^[a-zA-Z_]\w*$/.test(alias) || !validReconciliationDate(asOf)) throw invalid("Invalid balance evidence query.");
+  const confirmation = `${alias}.credit_card_balance_reconciliation_json`;
+  const statement = `${alias}.credit_card_due_json`;
+  const field = (source, key) => `CASE WHEN JSON_VALID(${source}) THEN JSON_UNQUOTE(JSON_EXTRACT(${source}, '$.${key}')) ELSE NULL END`;
+  const eligible = `${alias}.account_type = 'credit' AND JSON_VALID(${confirmation})`;
+  const providerRows = `t.account_id = ${alias}.id AND t.currency = ${alias}.currency
+    AND t.external_provider IS NOT NULL AND t.external_provider <> ''
+    AND t.external_transaction_id IS NOT NULL AND t.external_transaction_id <> ''
+    AND t.pending = 0 AND t.duplicate_of_id IS NULL AND t.is_provider_removed = 0
+    AND COALESCE(t.plan_provisional, 0) = 0 AND COALESCE(t.plan_generated, 0) = 0
+    AND t.transaction_date > (${field(confirmation, "statementDate")}) AND t.transaction_date <= '${asOf}'`;
+  return `CASE WHEN ${eligible} THEN (SELECT COALESCE(SUM(CASE WHEN t.kind = 'expense' THEN t.amount ELSE -t.amount END), 0)
+    FROM personal_finance_transactions t WHERE ${providerRows} AND t.kind IN ('income', 'expense')) ELSE NULL END AS credit_card_reconciliation_movement,
+    CASE WHEN ${eligible} THEN EXISTS(SELECT 1 FROM personal_finance_transactions t WHERE ${providerRows}
+      AND t.kind = 'income' AND ABS(t.amount - CAST((${field(statement, "lastPaymentAmount")}) AS DECIMAL(13,2))) < 0.005
+      AND ABS(DATEDIFF(t.transaction_date, (${field(statement, "lastPaymentDate")}))) <= 3) ELSE NULL END AS credit_card_reconciliation_payment_matched,
+    '${asOf}' AS credit_card_reconciliation_as_of`;
+}
+
+function validReconciliationDate(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= "1900-01-01" && value <= "2200-12-31" &&
+    Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+export function normalizeFinanceCreditCardBalanceReconciliation(value) {
+  try { if (typeof value === "string") value = JSON.parse(value); } catch { return null; }
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== 1 ||
+      typeof value.operationId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(value.operationId) ||
+      !validReconciliationDate(value.statementDate) || !validReconciliationDate(value.dueDate) ||
+      !validReconciliationDate(value.confirmedAt) || value.statementDate > value.dueDate || value.statementDate > value.confirmedAt ||
+      typeof value.statementBalance !== "number" || !Number.isFinite(value.statementBalance) || value.statementBalance <= 0 ||
+      value.statementBalance > MAX_AMOUNT || Math.abs(value.statementBalance * 100 - Math.round(value.statementBalance * 100)) > 0.00001) return null;
+  return { version: 1, operationId: value.operationId, statementDate: value.statementDate, dueDate: value.dueDate,
+    statementBalance: Math.round(value.statementBalance * 100) / 100, confirmedAt: value.confirmedAt };
+}
+
 export function mapFinanceActivityAccount(row) {
   const currency = String(row.currency || "USD").toUpperCase();
   if (!CURRENCIES.has(currency)) return null;
@@ -209,6 +247,26 @@ export function mapFinanceActivityAccount(row) {
   const creditCardDue = row.account_type === "credit" &&
     (isLinked || (!row.external_provider && !row.external_account_id))
     ? normalizeFinanceCreditCardDue(row.credit_card_due_json) : null;
+  const confirmation = normalizeFinanceCreditCardBalanceReconciliation(row.credit_card_balance_reconciliation_json);
+  const evidenceDate = row.credit_card_reconciliation_as_of;
+  const statementMovement = row.credit_card_reconciliation_movement == null ? null : money(row.credit_card_reconciliation_movement);
+  let balanceReconciliation = null;
+  if (isLinked && row.account_type === "credit" && confirmation && creditCardDue && bankBalance != null &&
+      Number.isFinite(bankBalance) && Number.isFinite(statementMovement) &&
+      validReconciliationDate(evidenceDate) && confirmation.confirmedAt <= evidenceDate &&
+      creditCardDue.lastStatementDate === confirmation.statementDate && creditCardDue.dueDate === confirmation.dueDate &&
+      creditCardDue.statementBalance === confirmation.statementBalance) {
+    const paymentDate = creditCardDue.lastPaymentDate;
+    const paymentAmount = creditCardDue.lastPaymentAmount;
+    const unmatchedPaymentAmount = validReconciliationDate(paymentDate) && paymentDate > confirmation.statementDate &&
+      paymentDate <= evidenceDate && paymentAmount != null && paymentAmount > 0 && !Number(row.credit_card_reconciliation_payment_matched)
+      ? paymentAmount : 0;
+    const floor = money(confirmation.statementBalance + statementMovement - unmatchedPaymentAmount);
+    const trackedBalance = Math.max(bankBalance, floor);
+    balanceReconciliation = { ...confirmation, bankReportedBalance: bankBalance, trackedBalance,
+      adjustmentAmount: money(trackedBalance - bankBalance), postStatementMovement: statementMovement,
+      unmatchedPaymentAmount, asOf: evidenceDate };
+  }
   return {
     id: Number(row.id),
     name: row.name,
@@ -217,8 +275,9 @@ export function mapFinanceActivityAccount(row) {
     openingBalance: money(opening),
     balanceSource: isLinked ? "bank" : isActiveManual ? "livePlanner" : "ledger",
     nativeCurrentBalance: isLinked
-      ? bankBalance
+      ? balanceReconciliation?.trackedBalance ?? bankBalance
       : money(opening + (liability ? -movement : movement)),
+    ...(balanceReconciliation ? { bankReportedBalance: bankBalance, balanceReconciliation } : {}),
     ...(isLinked && pendingMovement ? { bankReportedBalance: bankBalance, planPendingMovement: pendingMovement,
       awaitingBankSync: true } : {}),
     nativeAvailableBalance: isLinked ? money(row.available_balance) : null,

@@ -2432,6 +2432,48 @@ test("Refresh activity forces a connected-bank sync and exposes failures while r
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("a confirmed unpaid Venture statement remains in historical card balances and is paid separately from newer charges", () => {
+  const today = "2026-12-06";
+  const card = mapFinanceActivityAccount({ id: 32, name: "Venture X", account_type: "credit", currency: "USD",
+    current_balance: 1075.39, external_provider: "plaid", external_account_id: "venture", connection_id: 2,
+    credit_card_autopay_enabled: 1, credit_card_autopay_days_before_due: 7, credit_card_due_status: "current",
+    credit_card_due_json: JSON.stringify({ statementBalance: 1658.16, lastStatementDate: "2026-11-23", dueDate: "2026-12-18" }),
+    credit_card_balance_reconciliation_json: JSON.stringify({ version: 1, operationId: "confirmed-venture-statement", confirmedAt: today,
+      statementDate: "2026-11-23", dueDate: "2026-12-18", statementBalance: 1658.16 }),
+    credit_card_reconciliation_movement: 1075.39, credit_card_reconciliation_payment_matched: 0, credit_card_reconciliation_as_of: today });
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-20", endDate: "2027-01-20",
+    includeIncome: false, includeTransactions: true, includeAnnualReserve: false, includeAllocations: false, entries: [],
+    accountLinks: { availableUsdAccountId: 1 }, restart: { version: 1, date: "2026-11-20", transactionId: 100,
+      balances: [{ accountId: 1, currency: "USD", type: "checking", balance: 2000 },
+        { accountId: 32, currency: "USD", type: "credit", balance: 1658.16 }], coveredEntryIds: [] } };
+  const transactions = [{ id: 201, date: "2026-11-21", kind: "expense", amount: 10, currency: "USD", accountId: 1,
+    merchant: "Unrelated checking purchase", provider: "plaid" },
+  { id: 202, date: "2026-11-28", kind: "expense", amount: 1075.39, currency: "USD", accountId: 32,
+    merchant: "Korean Air", provider: "plaid" }];
+  const props = fixture("plans", 0, { salary: {}, bills: [], allocations: [], plans: [plan] }, {
+    month: "2026-12", balanceAsOf: today,
+    accounts: [{ id: 1, name: "Checking", type: "checking", currency: "USD", nativeCurrentBalance: 1990, isLinked: true }, card] });
+  props.today = today;
+  const range = livePlanner.getLivePlannerComputationRange(props.initialPlannerRange, today);
+  props.initialPlanActivity = { configured: true, from: range.startDate, to: range.endDate, transactions,
+    balanceTransactions: transactions, balanceHistoryFrom: plan.restart.date, balanceHistoryThrough: today, balanceHistoryComplete: true };
+  const before = structuredClone(props);
+  const rows = table(props).rows;
+  const balance = (row) => row.accountBalanceSnapshot.find((item) => item.accountId === 32).balance;
+  assert.equal(balance(rows.find((row) => row.transactionId === 201)), 1658.16, "the statement cannot disappear on an unrelated historical row");
+  assert.equal(balance(rows.find((row) => row.transactionId === 202)), 2733.55);
+  const issued = rows.find((row) => row.source === "creditCardDue" && row.creditAccountId === 32 && !row.estimated);
+  assert.equal(issued.date, "2026-12-11");
+  assert.equal(issued.amount, 1658.16);
+  assert.equal(balance(issued), 1075.39, "the issued payment leaves the next statement's charges owed");
+  const next = rows.find((row) => row.source === "creditCardDue" && row.creditAccountId === 32 && row.estimated);
+  assert.equal(next.amount, 1075.39);
+  assert.equal(balance(next), 0);
+  assert.equal(card.bankReportedBalance, 1075.39);
+  assert.equal(card.nativeCurrentBalance, 2733.55);
+  assert.deepEqual(props, before);
+});
+
 test("workspace live projections follow refreshed accounts despite legacy captured openings", () => {
   const base = fixture("plans", 0).snapshot.document.plans[0];
   const overrides = { bills: [], plans: [{ ...base, openingUsd: 0, startingAccounts: [{ accountId: 1, percentage: 100 }],

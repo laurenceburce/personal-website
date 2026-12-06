@@ -2021,6 +2021,10 @@ export function BankAccountsPanel({
                               ? "Overdrawn balance"
                               : plannerBalance ? "Live planner balance" : "Current balance";
                         const supported = ["USD", "PHP"].includes(account.currency);
+                        const reconciliation = account.balanceReconciliation;
+                        const confirmedStatementAdjustment = account.type === "credit" && account.isLinked &&
+                          Number.isFinite(reconciliation?.adjustmentAmount) && reconciliation.adjustmentAmount > 0 &&
+                          Number.isFinite(reconciliation.bankReportedBalance);
                         return (
                           <article className={`fa-account-card ${account.type === "credit" ? "fa-credit-account" : ""}`} data-account-id={account.id} key={account.id}>
                             <div className="fa-account-heading">
@@ -2090,8 +2094,12 @@ export function BankAccountsPanel({
                                   </small>
                                 )}
                             </div>
+                            {confirmedStatementAdjustment && <p className="fa-provider-setup">
+                              Includes {money(reconciliation.adjustmentAmount, account.currency)} confirmed unpaid statement.
+                              {" "}Bank feed reports {money(reconciliation.bankReportedBalance, account.currency)} before this correction.
+                            </p>}
                             {account.awaitingBankSync && <p className="fa-provider-setup">
-                              Bank balance shown. Recorded planner transactions are awaiting a bank match.
+                              {!confirmedStatementAdjustment && "Bank balance shown. "}Recorded planner transactions are awaiting a bank match.
                             </p>}
                             {account.type === "credit" && (
                               <>

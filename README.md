@@ -262,7 +262,11 @@ additional schedule and savings-target columns.
   entry too: edits update the same movement, and deleting it or moving it into the
   future removes its current balance effect. Unrelated transaction history is retained.
   Linked-account entries can be **Planned** or **Recorded · already happened**.
-  Connected account balances come directly from the bank. Recorded planner entries
+  Connected account balances normally come directly from the bank. An explicitly
+  confirmed unpaid statement missing from a card's reported balance is tracked
+  alongside its newer posted activity, with the raw bank value shown separately.
+  Imported payments reduce that debt once; a new statement cycle ends the confirmation.
+  Recorded planner entries
   awaiting a bank match do not adjust those reported balances; a unique posted match
   replaces the generated record once. Known recorded entries remain in the dated
   transaction history while awaiting that match. Use **Record payment** or **Record receipt**

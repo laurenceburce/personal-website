@@ -1,6 +1,6 @@
 import { addDays, buildPlanRows, conversionReceivedAmount, entryOccurrences, forecastMatchesTransaction, isStatementReconciliationTransaction, localDate, roundMoney } from "./financePlanner.mjs";
 import { buildAccountPlan } from "./financeAccountPlan.mjs";
-import { mapFinanceActivityAccount } from "./financeActivity.mjs";
+import { financeCreditCardReconciliationSql, mapFinanceActivityAccount } from "./financeActivity.mjs";
 import { orderPlanRows } from "./financePlanRowOrder.mjs";
 import { pendingPlanMatch } from "./financePendingPlan.mjs";
 
@@ -134,7 +134,7 @@ export function financePlanPostingSpecs(document, accounts, existing = [], { tod
   const nativeBalance = (account) => {
     const liability = ["credit", "loan"].includes(account.account_type || account.type);
     if (account.external_provider && account.external_account_id)
-      return money(Number(account.current_balance || 0));
+      return money(mapFinanceActivityAccount(account)?.nativeCurrentBalance);
     return money(Number(account.opening_balance || 0) + (liability ? -1 : 1) * Number(account.native_movement || 0));
   };
   for (const plan of document.plans || []) {
@@ -470,6 +470,7 @@ export async function synchronizeFinancePlanPostings(connection, document, { tod
   const authoritative = document.plans?.[0]?.continuous === true;
   if (!hasCompleted && !existing.length && !authoritative) return { recorded: 0, reconciled: 0 };
   const [accounts] = await connection.query(`SELECT a.*,
+    ${financeCreditCardReconciliationSql("a", today)},
     (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
      FROM personal_finance_transactions t WHERE t.account_id = a.id AND t.currency = a.currency
        AND t.pending = 0 AND t.duplicate_of_id IS NULL AND t.is_provider_removed = 0 AND t.transaction_date <= ?) AS native_movement,

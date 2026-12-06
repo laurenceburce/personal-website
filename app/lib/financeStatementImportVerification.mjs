@@ -1,5 +1,5 @@
 import { addDays, buildPlanRows } from "./financePlanner.mjs";
-import { mapFinanceActivityAccount } from "./financeActivity.mjs";
+import { financeCreditCardReconciliationSql, mapFinanceActivityAccount } from "./financeActivity.mjs";
 import { financePlanPendingMovementSql, financePlanTransactionMetadata } from "./financePlanPostings.mjs";
 import { ensurePrimaryFinancePlanner } from "./financePrimaryPlanner.mjs";
 
@@ -11,6 +11,7 @@ export async function verifyFinanceStatementPlan(pool, operation, imported, toda
     const [plans] = await connection.query("SELECT document, exchange_rate FROM personal_finance_planner WHERE id = 1");
     if (plans.length !== 1) throw Object.assign(new Error("Saved planner unavailable"), { status: 409 });
     const [accountRows] = await connection.query(`SELECT a.*,
+      ${financeCreditCardReconciliationSql("a", today)},
       ${financePlanPendingMovementSql("a", today)} AS plan_pending_movement,
       (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
        FROM personal_finance_transactions t WHERE t.account_id = a.id AND t.currency = a.currency

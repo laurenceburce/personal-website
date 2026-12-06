@@ -2,7 +2,7 @@ import mysql from "mysql2/promise";
 import { ensureFinanceSchema, FINANCE_ACCOUNT_TYPES } from "./financeStore.js";
 import { financePlanPendingMovementSql, freezeFinancePlanRestartHistory, synchronizeFinancePlanPostings } from "./financePlanPostings.mjs";
 import { entryOccurrences } from "./financePlanner.mjs";
-import { mapFinanceActivityAccount } from "./financeActivity.mjs";
+import { financeCreditCardReconciliationSql, mapFinanceActivityAccount } from "./financeActivity.mjs";
 import { capturePlanAccountOpenings, planOpeningAccountIds } from "./financePlanOpening.mjs";
 import { ensurePrimaryFinancePlanner } from "./financePrimaryPlanner.mjs";
 import { createRestartedFinancePlanner } from "./financePlannerRestart.mjs";
@@ -770,6 +770,7 @@ export async function captureFinancePlannerOpenings(connection, document, previo
   const earliestDate = pending.map((plan) => plan.startDate).sort()[0];
   const accountRows = await optionalQuery(connection, `
     SELECT a.*,
+      ${financeCreditCardReconciliationSql("a", currentDate)},
       ${financePlanPendingMovementSql("a", currentDate)} AS plan_pending_movement,
       (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
        FROM personal_finance_transactions t
@@ -1026,6 +1027,7 @@ async function restartFinancePlanner(connection, document, currentDate) {
     throw new Error("Planner restart ledger identifier is unavailable");
   await freezeFinancePlanRestartHistory(connection, { planId: primary.id, date: currentDate, transactionId, allPlans: true });
   const [rows] = await connection.query(`SELECT a.*,
+    ${financeCreditCardReconciliationSql("a", currentDate)},
     (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
       FROM personal_finance_transactions t WHERE t.account_id = a.id AND t.currency = a.currency
         AND t.pending = 0 AND t.duplicate_of_id IS NULL AND t.is_provider_removed = 0
