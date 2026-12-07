@@ -271,6 +271,7 @@ export const ensureFinanceSchema = async () => {
           custom_name VARCHAR(80) NULL,
           account_type VARCHAR(32) NOT NULL DEFAULT 'checking',
           opening_balance DECIMAL(13,2) NOT NULL DEFAULT 0,
+          minimum_balance DECIMAL(13,2) NULL,
           currency CHAR(3) NOT NULL DEFAULT 'USD',
           current_balance DECIMAL(13,2) NULL,
           available_balance DECIMAL(13,2) NULL,
@@ -382,6 +383,7 @@ export const ensureFinanceSchema = async () => {
         pool,
         "ALTER TABLE personal_finance_accounts ADD COLUMN current_balance DECIMAL(13,2) NULL",
       );
+      await runMigration(pool, "ALTER TABLE personal_finance_accounts ADD COLUMN minimum_balance DECIMAL(13,2) NULL");
       await runMigration(
         pool,
         "ALTER TABLE personal_finance_accounts ADD COLUMN available_balance DECIMAL(13,2) NULL",
@@ -2423,6 +2425,27 @@ export async function updateFinanceAccount(id, data) {
     await connection.rollback().catch(() => {});
     throw error;
   } finally { connection.release(); }
+}
+
+/** Store a native maintaining-balance threshold without recalibrating any account funds. */
+export async function updateFinanceAccountMinimumBalance(data) {
+  const value = data?.accountId;
+  if (!["number", "string"].includes(typeof value) || (typeof value === "string" && !/^\d+$/.test(value)) ||
+      !Number.isSafeInteger(Number(value)) || Number(value) < 1)
+    throw appError("Choose a valid checking or savings account.");
+  const amount = data?.minimumBalance;
+  if (amount !== null && (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount > 999999999 ||
+      Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001))
+    throw appError("Maintaining balance must be a non-negative native amount below one billion with up to two decimal places, or null to clear it.");
+  const accountId = Number(value);
+  const minimumBalance = amount === null ? null : Math.round(amount * 100) / 100;
+  const pool = requirePool(await ensureFinanceSchema());
+  const [result] = await pool.query(`UPDATE personal_finance_accounts SET minimum_balance = ?, updated_at = ?
+    WHERE id = ? AND account_type IN ('checking', 'savings') AND currency IN ('USD', 'PHP')
+      AND is_archived = 0 AND is_sync_excluded = 0 AND merged_into_account_id IS NULL`,
+  [minimumBalance, new Date(), accountId]);
+  if (!result.affectedRows) throw appError("An active checking or savings account was not found.", 404);
+  return { accountId, minimumBalance };
 }
 
 export async function renameFinanceAccount(id, data) {

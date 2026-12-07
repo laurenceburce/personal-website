@@ -241,6 +241,9 @@ export function mapFinanceActivityAccount(row) {
     type: row.account_type,
     currency,
     openingBalance: money(opening),
+    minimumBalance: ["checking", "savings"].includes(row.account_type) && row.minimum_balance != null &&
+      String(row.minimum_balance).trim() && Number.isFinite(Number(row.minimum_balance)) && Number(row.minimum_balance) >= 0
+      ? money(row.minimum_balance) : null,
     balanceSource: isLinked ? "bank" : isActiveManual ? "livePlanner" : "ledger",
     nativeCurrentBalance: isLinked
       ? bankBalance

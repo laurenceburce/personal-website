@@ -131,6 +131,48 @@ const response = (body, status = 200) => ({
   json: async () => body,
 });
 
+test("maintaining-balance settings change only the native threshold for an active savings or checking account", async (t) => {
+  bankEnvironment(t);
+  const account = { id: 34, account_type: "savings", currency: "PHP", opening_balance: 5000, current_balance: null,
+    minimum_balance: null, native_movement: 5646.06, credit_card_due_json: null, external_provider: null };
+  const before = structuredClone(account);
+  const { api, queries } = backend((sql, params) => {
+    if (sql.startsWith("UPDATE personal_finance_accounts SET minimum_balance")) {
+      account.minimum_balance = params[0];
+      return { affectedRows: 1 };
+    }
+  });
+  for (const minimumBalance of [5000, 250.25, 0, null]) {
+    assert.deepEqual(await api.updateFinanceAccountMinimumBalance({ accountId: "34", minimumBalance }), { accountId: 34, minimumBalance });
+    assert.equal(account.minimum_balance, minimumBalance);
+    assert.equal(activity.mapFinanceActivityAccount(account).nativeCurrentBalance, 10646.06);
+  }
+  const updates = queries.filter(({ sql }) => sql.startsWith("UPDATE personal_finance_accounts SET minimum_balance"));
+  assert.equal(updates.length, 4);
+  for (const { sql, params } of updates) {
+    assert.match(sql, /account_type IN \('checking', 'savings'\)/);
+    assert.match(sql, /is_archived = 0 AND is_sync_excluded = 0 AND merged_into_account_id IS NULL/);
+    assert.doesNotMatch(sql.split(" WHERE ")[0], /opening_balance|current_balance|available_balance|credit_card_due_json|account_type\s*=/);
+    assert.equal(params.at(-1), 34);
+  }
+  assert.ok(queries.some(({ sql }) => sql.includes("ADD COLUMN minimum_balance DECIMAL(13,2) NULL")));
+  assert.ok(!queries.some(({ sql }) => /^(INSERT INTO|UPDATE|DELETE FROM) personal_finance_transactions/.test(sql)));
+  assert.deepEqual(account, before, "clearing the threshold restores the same account without touching any funds");
+});
+
+test("maintaining-balance updates reject malformed values before database access and unavailable account types", async (t) => {
+  bankEnvironment(t);
+  const invalid = backend(() => { throw new Error("Invalid data must not query the database"); });
+  for (const accountId of [null, undefined, 0, -1, 1.5, "1.5", "not-id", true, Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(invalid.api.updateFinanceAccountMinimumBalance({ accountId, minimumBalance: 5000 }), (error) => error.status === 400);
+  for (const minimumBalance of [undefined, "5000", "", -0.01, 1.001, NaN, Infinity, 1_000_000_000])
+    await assert.rejects(invalid.api.updateFinanceAccountMinimumBalance({ accountId: 34, minimumBalance }), (error) => error.status === 400);
+  assert.equal(invalid.queries.length, 0);
+  const missing = backend(() => ({ affectedRows: 0 }));
+  await assert.rejects(missing.api.updateFinanceAccountMinimumBalance({ accountId: 34, minimumBalance: 5000 }),
+    (error) => error.status === 404);
+});
+
 test("credit card autopay saves only timing preferences for an active credit account", async (t) => {
   bankEnvironment(t);
   const { api, queries } = backend(() => ({ affectedRows: 1 }));
@@ -1089,7 +1131,7 @@ async function creditBankResponse(url) {
 
 test("bank balance refresh keeps a renamed account while updating its provider details", async (t) => {
   bankEnvironment(t, (url) => bankSyncResponse(url));
-  const stored = { name: "Savings", custom_name: null, current_balance: 50 };
+  const stored = { name: "Savings", custom_name: null, current_balance: 50, minimum_balance: 5000 };
   const { api, queries } = syncBackend({ onQuery(sql, params) {
     if (sql.startsWith("UPDATE personal_finance_accounts SET official_name")) {
       stored.name = params[0];
@@ -1108,9 +1150,11 @@ test("bank balance refresh keeps a renamed account while updating its provider d
   assert.equal(result.accounts, 1);
   assert.equal(stored.name, "Vacation savings");
   assert.equal(stored.current_balance, 100);
+  assert.equal(stored.minimum_balance, 5000, "provider balance refresh preserves the account's maintaining-balance setting");
   const update = queries.find(({ sql }) => sql.startsWith("UPDATE personal_finance_accounts SET name"));
   assert.equal(update.params[0], "Savings", "provider name updates cannot replace the chosen display name");
   assert.doesNotMatch(update.sql, /custom_name\s*=/);
+  assert.doesNotMatch(update.sql, /minimum_balance\s*=/);
 });
 
 test("credit sync imports the full statement and due date separately from current balances", async (t) => {

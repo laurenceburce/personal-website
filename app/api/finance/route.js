@@ -21,6 +21,7 @@ import {
   refreshFinancePlanBankData,
   toggleFinanceBillPaid,
   updateFinanceAccount,
+  updateFinanceAccountMinimumBalance,
   renameFinanceAccount,
   updateFinanceCreditCardAutopay,
   updateFinanceManualCreditCardDetails,
@@ -165,6 +166,8 @@ export async function POST(request) {
         });
       case "renameAccount":
         return json({ ok: true, result: await renameFinanceAccount(data.id, data) });
+      case "updateAccountMinimumBalance":
+        return json({ ok: true, result: await updateFinanceAccountMinimumBalance(data) });
       case "updateCreditCardAutopay":
         return json({ ok: true, result: await updateFinanceCreditCardAutopay(data) });
       case "updateManualCreditCardDetails":

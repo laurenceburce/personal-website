@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import FinanceNumberInput from "./FinanceNumberInput";
+import FinanceNumberInput, { financeNumberError } from "./FinanceNumberInput";
 import {
   convert,
   formatDate,
@@ -33,6 +33,8 @@ const canRenameAccount = (account) =>
 const canEditManualAccount = (account) =>
   !account.isLinked && !account.provider && !account.connectionId &&
   !account.isArchived && !account.isSyncExcluded && !account.mergedIntoAccountId;
+const canSetMinimumBalance = (account) => canRenameAccount(account) &&
+  ["checking", "savings"].includes(account.type) && ["USD", "PHP"].includes(account.currency);
 const MANUAL_ACCOUNT_TYPES = [
   ["cash", "Cash"], ["checking", "Checking"], ["savings", "Savings"],
   ["credit", "Credit card"], ["investment", "Investment"], ["loan", "Loan"], ["other", "Other"],
@@ -276,6 +278,40 @@ export function AccountRenameForm({ account, disabled = false, saving = false, o
       </fieldset>
     </form>
   );
+}
+
+export function AccountMinimumBalanceForm({ account, disabled = false, saving = false, onSave }) {
+  const [draft, setDraft] = useState(account.minimumBalance ?? "");
+  const [error, setError] = useState("");
+  if (!canSetMinimumBalance(account)) return null;
+  return <details className="fa-card-payment-details fa-minimum-balance-details">
+    <summary>Minimum balance{account.minimumBalance != null ? ` · ${money(account.minimumBalance, account.currency)}` : ""}</summary>
+    <form className="fa-manual-account-form" aria-label={`Minimum balance for ${account.name || "Account"}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (disabled || saving || !canSetMinimumBalance(account)) return;
+        const validation = financeNumberError(draft, { min: 0, max: 999999999, step: "0.01" });
+        if (validation) return setError(validation);
+        setError("");
+        return onSave({ minimumBalance: String(draft).trim() === "" ? null : Number(draft) });
+      }}>
+      <fieldset disabled={disabled || saving}>
+        <legend className="fa-sr-only">Minimum balance setting</legend>
+        <label className="fa-field">
+          <span>Minimum balance · {account.currency}</span>
+          <FinanceNumberInput name="minimumBalance" min="0" max="999999999" step="0.01"
+            aria-label={`Minimum balance for ${account.name || "Account"} · ${account.currency}`}
+            value={draft} onChange={(event) => { setDraft(event.target.value); setError(""); }} />
+          <small>Leave blank to clear.</small>
+        </label>
+        <p>Rows below this balance are highlighted in Live planner.</p>
+        {error && <p className="fa-form-error fa-negative" role="alert">{error}</p>}
+        <button type="submit" className="fa-button fa-primary" disabled={disabled || saving}>
+          {saving ? "Saving…" : "Save minimum balance"}
+        </button>
+      </fieldset>
+    </form>
+  </details>;
 }
 
 export function ManualAccountEditForm({ account, disabled = false, saving = false, onSave, onCancel }) {
@@ -1601,6 +1637,16 @@ export function BankAccountsPanel({
     });
   }
 
+  async function saveMinimumBalance(account, details) {
+    await runAction(`minimum-balance:${account.id}`, async () => {
+      await callbacks.current.onAction("updateAccountMinimumBalance", {
+        accountId: account.id, minimumBalance: details.minimumBalance,
+      });
+      await callbacks.current.onRefresh?.();
+      callbacks.current.onNotice?.(`${account.name || "Account"} minimum balance saved.`);
+    });
+  }
+
   async function saveAccountName(account, details) {
     await runAction(`rename-account:${account.id}`, async () => {
       await callbacks.current.onAction("renameAccount", { id: account.id, name: details.name });
@@ -2240,6 +2286,12 @@ export function BankAccountsPanel({
                                   </small>
                                 )}
                             </footer>
+                            {canSetMinimumBalance(account) && <AccountMinimumBalanceForm
+                              key={`minimum-balance:${account.id}:${account.minimumBalance ?? ""}`}
+                              account={account} disabled={working || unavailable}
+                              saving={pending === `minimum-balance:${account.id}`}
+                              onSave={(details) => saveMinimumBalance(account, details)}
+                            />}
                             <div className="fa-account-controls">
                               {canRenameAccount(account) && (
                                 <ActionButton

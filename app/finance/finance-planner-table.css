@@ -140,7 +140,16 @@
 .fp-app .fpt-table .fpt-row-overdue > .fpt-account-balance[data-currency] { background: #fdf0ed; }
 .fp-app .fpt-accounts-expanded .fpt-projection-heading, .fp-app .fpt-accounts-expanded .fpt-projection { border-left: 2px solid #c8d5cd; }
 
-/* Negative deposit balances take precedence over currency and current-row fills. */
+/* Minimum-balance warnings stay visible even when account columns are hidden. */
+.fp-app .fpt-table .fpt-row-below-minimum > td:not(.fpt-date),
+.fp-app .fpt-table .fpt-row-below-minimum:hover > td:not(.fpt-date),
+.fp-app .fpt-table .fpt-row-below-minimum > .fpt-account-balance[data-currency] { border-bottom-color: #e7d19a; background: #fff8e6; }
+.fp-app .fpt-table .fpt-row-below-minimum > .fpt-transaction { box-shadow: inset 3px 0 #ab7517; }
+.fp-app .fpt-table .fpt-row-below-minimum > .fpt-account-balance.fpt-account-below-minimum[data-currency] { background: #ffedbc; box-shadow: inset 0 0 0 1px #dfbd65; }
+.fp-app .fpt-account-balance.fpt-account-below-minimum > span { color: #79540e; font-weight: 700; }
+.fp-app .fpt-minimum-warning { display: block; margin-top: 5px; color: #79540e; font-size: 11px; font-weight: 600; line-height: 1.4; }
+
+/* Negative deposit balances take precedence over other warning and currency fills. */
 .fp-app .fpt-table .fpt-row-negative-balance > td:not(.fpt-date),
 .fp-app .fpt-table .fpt-row-negative-balance:hover > td:not(.fpt-date),
 .fp-app .fpt-table .fpt-row-negative-balance > .fpt-account-balance[data-currency] { border-bottom-color: #e8b9b2; background: #fff0ed; }

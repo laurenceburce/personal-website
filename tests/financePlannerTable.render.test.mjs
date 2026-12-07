@@ -1467,6 +1467,80 @@ test("account columns use row snapshots instead of aggregate totals or current a
 
 const renderedRow = (html, id) => html.match(new RegExp(`<tr\\b[^>]*data-row-id="${id}"[^>]*>[\\s\\S]*?<\\/tr>`))?.[0];
 const overdrawnCell = (html, id) => new RegExp(`<td\\b(?=[^>]*data-account-id="${id}")(?=[^>]*class="[^"]*\\bfpt-account-overdrawn\\b)[^>]*>`).test(html);
+const belowMinimumCell = (html, id) => new RegExp(`<td\\b(?=[^>]*data-account-id="${id}")(?=[^>]*class="[^"]*\\bfpt-account-below-minimum\\b)[^>]*>`).test(html);
+
+test("native minimum balances flag recorded, projected and opening snapshots strictly below the threshold", () => {
+  const bank = accounts.map((account) => account.id === 34 ? { ...account, minimumBalance: 5000 } : account);
+  const rows = [["below-recorded", "recorded", 4999.99], ["below-projected", "projected", 1646.06],
+    ["at-minimum", "projected", 5000], ["above-minimum", "projected", 5000.01], ["negative", "projected", -0.01]]
+    .map(([id, kind, balance]) => row({ id, accountBalanceSnapshotKind: kind,
+      balanceUsd: 99999, balancePhp: 99999, projectedBalanceUsd: 99999, projectedBalancePhp: 99999,
+      accountBalanceSnapshot: [{ accountId: 1, currency: "USD", balance: 1 },
+        { accountId: 34, currency: "PHP", balance }, { accountId: 37, currency: "PHP", balance: 600, isDebt: true }] }));
+  rows.push(row({ id: "opening-minimum", isOpeningBalance: true, accountBalanceSnapshotKind: "recorded",
+    accountBalanceSnapshot: [{ accountId: 34, currency: "PHP", balance: 4999.99 }] }));
+  const before = structuredClone({ bank, rows });
+  const html = renderExpanded(rows, { accounts: bank });
+  for (const id of ["below-recorded", "below-projected", "opening-minimum", "negative"]) {
+    const body = renderedRow(html, id);
+    assert.match(body, /fpt-row-below-minimum/);
+    assert.equal(belowMinimumCell(body, 34), true);
+    assert.equal(belowMinimumCell(body, 1), false, "other cash accounts do not inherit RCBC's minimum");
+    assert.equal(belowMinimumCell(body, 37), false);
+    assert.match(plain(body), /Peso savings \(PH\) below ₱5,000\.00 minimum/);
+  }
+  for (const id of ["at-minimum", "above-minimum"]) assert.doesNotMatch(renderedRow(html, id), /fpt-row-below-minimum|fpt-account-below-minimum|fpt-minimum-warning/);
+  assert.match(renderedRow(html, "below-projected"), /Below the ₱5,000\.00 minimum balance by ₱3,353\.94/);
+  assert.match(renderedRow(html, "negative"), /fpt-row-negative-balance/);
+  assert.equal(overdrawnCell(renderedRow(html, "negative"), 34), true, "negative balance warning is retained");
+  assert.deepEqual({ bank, rows }, before);
+});
+
+test("minimum warnings require an active deposit account and a known matching-currency row balance", () => {
+  const bank = accounts.map((account) => ({ ...account, minimumBalance: 5000, nativeCurrentBalance: 1 }));
+  bank.push({ id: 90, name: "Archived", type: "savings", currency: "PHP", minimumBalance: 5000, isArchived: true },
+    { id: 91, name: "Merged", type: "savings", currency: "PHP", minimumBalance: 5000, mergedIntoAccountId: 34 },
+    { id: 92, name: "Excluded", type: "savings", currency: "PHP", minimumBalance: 5000, isSyncExcluded: true });
+  const safe = [{ accountId: 1, currency: "USD", balance: 5000 }, { accountId: 34, currency: "PHP", balance: 5000 }];
+  const rows = [row({ id: "unavailable-minimum", accountBalanceSnapshotKind: "unavailable",
+    accountBalanceSnapshot: [{ accountId: 34, currency: "PHP", balance: 1 }] }),
+    row({ id: "missing-minimum", accountBalanceSnapshot: [] }),
+    ...[null, undefined, NaN, Infinity, "100"].map((balance, index) => row({ id: `invalid-minimum-${index}`,
+      accountBalanceSnapshot: [{ accountId: 34, currency: "PHP", balance }] })),
+    row({ id: "wrong-currency-minimum", accountBalanceSnapshot: [{ accountId: 34, currency: "USD", balance: 1 }] }),
+    row({ id: "debt-and-inactive-minimum", accountBalanceSnapshot: [...safe,
+      { accountId: 37, currency: "PHP", balance: 1, isDebt: true },
+      ...[90, 91, 92].map((accountId) => ({ accountId, currency: "PHP", balance: 1 }))] }),
+    row({ id: "aggregate-minimum", balanceUsd: 1, balancePhp: 1, accountBalanceSnapshot: safe,
+      accountMovements: [{ accountId: 34, currency: "PHP", amount: -9000 }] })];
+  assert.doesNotMatch(renderExpanded(rows, { accounts: bank }), /fpt-row-below-minimum|fpt-account-below-minimum|fpt-minimum-warning/);
+  for (const minimumBalance of [null, undefined, NaN, Infinity, -1, "5000"]) {
+    assert.doesNotMatch(render([row({ balancePhp: 1 })], { accounts: [{ ...accounts[1], minimumBalance }] }), /fpt-row-below-minimum|fpt-minimum-warning/);
+  }
+  assert.doesNotMatch(render([row({ balancePhp: 0 })], { accounts: [{ ...accounts[1], minimumBalance: 0 }] }), /fpt-row-below-minimum|fpt-minimum-warning/);
+});
+
+test("minimum balance row warnings remain visible with collapsed or hidden account columns", () => {
+  const bank = accounts.map((account) => account.id === 34 ? { ...account, minimumBalance: 5000 } : account);
+  const rows = [row({ id: "minimum-hidden", balancePhp: 1646.06 })];
+  const get = harness({ rows, accounts: bank });
+  const assertFlagged = () => {
+    const html = renderToStaticMarkup(get());
+    assert.match(renderedRow(html, "minimum-hidden"), /fpt-row-below-minimum/);
+    assert.match(plain(renderedRow(html, "minimum-hidden")), /Peso savings \(PH\) below ₱5,000\.00 minimum/);
+    return html;
+  };
+  assert.deepEqual(accountColumns(assertFlagged()), []);
+  button(get(), "Expand accounts").props.onClick();
+  assert.equal(belowMinimumCell(assertFlagged(), 34), true);
+  control(get(), "Show Peso savings balance column").props.onChange({ target: { checked: false } });
+  assert.ok(!accountColumns(assertFlagged()).includes("34"));
+  button(get(), "Show all accounts").props.onClick();
+  control(get(), "Show PHP balance columns").props.onChange({ target: { checked: false } });
+  assert.ok(!accountColumns(assertFlagged()).includes("34"));
+  button(get(), "Collapse accounts").props.onClick();
+  assert.deepEqual(accountColumns(assertFlagged()), []);
+});
 
 test("negative recorded and projected checking or savings snapshots flag their row and native account cell", () => {
   const bank = [...accounts, { id: 2, name: "Dollar savings", type: "savings", currency: "USD" },

@@ -22,6 +22,21 @@ const transaction = (overrides = {}) => ({
   ...overrides,
 });
 
+test("checking and savings expose an optional native maintaining balance independently of account funds", () => {
+  const row = { id: 34, name: "RCBC Savings", account_type: "savings", currency: "PHP", opening_balance: 5000,
+    native_movement: 5646.06, minimum_balance: "5000.00" };
+  const before = structuredClone(row);
+  const mapped = mapFinanceActivityAccount(row);
+  assert.equal(mapped.minimumBalance, 5000);
+  assert.equal(mapped.nativeCurrentBalance, 10646.06);
+  for (const minimum_balance of [null, undefined, "", -1, "bad", Infinity])
+    assert.equal(mapFinanceActivityAccount({ ...row, minimum_balance }).minimumBalance, null);
+  assert.equal(mapFinanceActivityAccount({ ...row, minimum_balance: 0 }).minimumBalance, 0);
+  assert.equal(mapFinanceActivityAccount({ ...row, account_type: "checking", minimum_balance: "250.25" }).minimumBalance, 250.25);
+  assert.equal(mapFinanceActivityAccount({ ...row, account_type: "credit" }).minimumBalance, null);
+  assert.deepEqual(row, before);
+});
+
 test("one-time transactions preserve native amounts and optional unassigned accounts", () => {
   const clean = validateFinanceTransactionInput(
     transaction({ merchant: "  Weekly   groceries ", amount: 169.126 }),

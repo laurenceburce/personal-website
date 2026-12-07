@@ -85,7 +85,7 @@ function loadComponents(reactOverride) {
   );
   return componentModule.exports;
 }
-const { QuickTransactionForm, TransactionsPanel, BankAccountsPanel, CreditCardAutopayForm, ManualCreditCardDetailsForm } =
+const { QuickTransactionForm, TransactionsPanel, BankAccountsPanel, CreditCardAutopayForm, ManualCreditCardDetailsForm, AccountMinimumBalanceForm } =
   loadComponents();
 const account = {
   id: 1,
@@ -963,6 +963,71 @@ function bankHarness(extra = {}) {
   };
   return { render: renderTree, actions, refreshes: () => refreshes };
 }
+
+test("minimum balance settings use a dedicated action without editing the account's balance", async () => {
+  const savings = { ...account, id: 34, name: "RCBC Savings", type: "savings", minimumBalance: 5000,
+    nativeCurrentBalance: 12345.67, openingBalance: 10000 };
+  const before = structuredClone(savings);
+  const harness = bankHarness({ props: { activity: { ...bankActivity, accounts: [savings] } } });
+  const form = findElement(harness.render(), (node) => node.type?.name === "AccountMinimumBalanceForm");
+  assert.ok(form);
+  await form.props.onSave({ minimumBalance: 5000 });
+  await findElement(harness.render(), (node) => node.type?.name === "AccountMinimumBalanceForm").props.onSave({ minimumBalance: null });
+  assert.deepEqual(harness.actions, [
+    { action: "updateAccountMinimumBalance", data: { accountId: 34, minimumBalance: 5000 } },
+    { action: "updateAccountMinimumBalance", data: { accountId: 34, minimumBalance: null } },
+  ]);
+  assert.equal(harness.refreshes(), 2);
+  assert.deepEqual(savings, before);
+});
+
+function minimumBalanceHarness(extra = {}) {
+  const slots = [];
+  let cursor = 0;
+  const saved = [];
+  const components = loadComponents({ ...require("react"), useState(initial) {
+    const index = cursor++;
+    if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial;
+    return [slots[index], (next) => { slots[index] = typeof next === "function" ? next(slots[index]) : next; }];
+  } });
+  const props = { account: { ...account, id: 34, type: "savings", name: "RCBC Savings", minimumBalance: 5000 },
+    onSave: (value) => saved.push(value), ...extra };
+  return { saved, render() { cursor = 0; return components.AccountMinimumBalanceForm(props); },
+    set(value) { findElement(this.render(), (node) => node.props?.name === "minimumBalance").props.onChange({ target: { value } }); },
+    submit() { return findElement(this.render(), (node) => node.type === "form").props.onSubmit({ preventDefault() {} }); },
+  };
+}
+
+test("minimum balance editors preserve native thresholds, accept clearing, and validate before saving", () => {
+  const harness = minimumBalanceHarness();
+  const html = renderToStaticMarkup(harness.render());
+  assert.match(html, /Minimum balance · ₱5,000\.00/);
+  assert.match(html, /Minimum balance · PHP/);
+  assert.match(html, /Rows below this balance are highlighted in Live planner/);
+  assert.equal(findElement(harness.render(), (node) => node.props?.name === "minimumBalance").props.value, 5000);
+  harness.set("6000.25"); harness.submit();
+  harness.set(""); harness.submit();
+  assert.deepEqual(harness.saved, [{ minimumBalance: 6000.25 }, { minimumBalance: null }]);
+  for (const value of ["-1", "5000.001", "NaN", "1000000000"]) {
+    harness.set(value); harness.submit();
+    assert.equal(harness.saved.length, 2);
+    assert.ok(findElement(harness.render(), (node) => node.props?.role === "alert"));
+  }
+  for (const extra of [{ disabled: true }, { saving: true }]) {
+    const blocked = minimumBalanceHarness(extra);
+    blocked.set("5000"); blocked.submit();
+    assert.deepEqual(blocked.saved, []);
+  }
+});
+
+test("minimum balance settings are available only for active checking and savings accounts", () => {
+  const base = { ...account, id: 34, name: "Savings", type: "savings", minimumBalance: null };
+  for (const extra of [{}, { isLinked: true, provider: "plaid" }, { type: "checking" }])
+    assert.match(render(AccountMinimumBalanceForm, { account: { ...base, ...extra }, onSave() {} }), /Save minimum balance/);
+  for (const extra of [{ type: "credit" }, { type: "loan" }, { type: "cash" }, { isArchived: true },
+    { isSyncExcluded: true }, { mergedIntoAccountId: 1 }, { currency: "EUR" }])
+    assert.equal(render(AccountMinimumBalanceForm, { account: { ...base, ...extra }, onSave() {} }), "");
+});
 const actionButton = (tree, label) =>
   findElement(
     tree,
