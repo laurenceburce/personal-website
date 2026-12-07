@@ -53,3 +53,34 @@ test("a historical window shows current live balances and an explicit absence of
   assert.match(html, /no future balance projection/);
   assert.doesNotMatch(html, /role="img"/);
 });
+
+test("available funds use bank holds once in comparisons while preserving posted balances and card debt", () => {
+  const nativeAccounts = [
+    { id: 1, name: "US Bank checking", type: "checking", currency: "USD", isLinked: true, nativeCurrentBalance: 2527.90, nativeAvailableBalance: 308.26 },
+    { id: 2, name: "Annual savings", type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 186.06, nativeAvailableBalance: 186.06 },
+    { id: 3, name: "Smartly savings", type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 250, nativeAvailableBalance: 250 },
+    { id: 32, name: "Venture X", type: "credit", currency: "USD", isLinked: true, nativeCurrentBalance: 1075.39, nativeAvailableBalance: 12000 },
+  ];
+  const analytics = makeAnalytics({ accounts: nativeAccounts, today: "2026-12-07", range: { startDate: "2026-12-07", endDate: "2026-12-08" }, rows: [{
+    id: "all-holds", date: "2026-12-07", source: "bankPending", kind: "expense", amount: 2219.64, currency: "USD", bankPending: true,
+    accountMovements: [{ accountId: 1, amount: -2219.64, currency: "USD" }],
+  }] });
+  const before = structuredClone(analytics);
+  const html = render(analytics);
+  assert.match(html, /Available now<\/dt><dd>\$744\.32<small>Posted balance \$2,963\.96/);
+  assert.match(html, /Projected balance<\/dt><dd class="">\$744\.32/);
+  assert.match(html, /Projected change<\/span><strong>\$0\.00/);
+  assert.doesNotMatch(html, /Projected change<\/span><strong>-\$2,219\.64/);
+  assert.match(html, /Available funds reflect bank holds/);
+  assert.match(html, /US Bank checking[\s\S]*?Available now<\/dt><dd>\$308\.26<small>Posted balance \$2,527\.90/);
+  assert.match(html, /Venture X[\s\S]*?Current<\/dt><dd>\$1,075\.39/);
+  assert.doesNotMatch(html, /\$12,000\.00/);
+  const trend = html.match(/<path d="([^"]+)" class="fpla-trend-line"/)?.[1];
+  assert.ok(trend);
+  assert.equal(new Set([...trend.matchAll(/,([\d.]+)/g)].map((match) => match[1])).size, 1,
+    "equal available and projected funds show a flat trend rather than subtracting holds again");
+  const loading = render(analytics, { loading: true });
+  assert.match(loading, /Available now<\/dt><dd>\$744\.32/);
+  assert.doesNotMatch(loading, /role="img"/);
+  assert.deepEqual(analytics, before);
+});

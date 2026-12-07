@@ -27,6 +27,24 @@ export function pendingPlanMatch(row, transaction) {
     (row.planId ?? row.source_plan_id) != null && rowId != null && String(row.planId ?? row.source_plan_id) === String(transactionPlan) &&
     String(rowId) === String(transactionRow) && Boolean(transaction.provider || transaction.external_provider || transaction.bankPendingRemoved);
   if (!transaction.provider && !transaction.external_provider) return false;
+  // A recorded remittance conversion can reach its funding bank several days
+  // after its receiving leg. Source account, native amount and a recognizable
+  // remittance merchant identify that debit; the receiving amount stays fixed.
+  if (row.signature?.[0] === "conversion" && row.kind === "expense" &&
+      Number(accountId) === Number(row.signature[2])) {
+    const rowDate = date(row.date ?? row.transaction_date);
+    const bankDate = date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date);
+    return Number.isFinite(rowDate) && Number.isFinite(bankDate) && Math.abs(rowDate - bankDate) <= 7 * DAY &&
+      Number.isFinite(Number(row.amount)) && Math.abs(Number(row.amount) - Number(transaction.amount)) < 0.005 &&
+      /\b(?:remitly|rmtly)\b/i.test(String(transaction.merchant ?? transaction.description ?? ""));
+  }
+  if (row.kind === "expense" && (row.source === "manual" || row.signature?.[0] === "expense") &&
+      /\bpaypal\b/i.test(String(transaction.merchant ?? transaction.description ?? ""))) {
+    const rowDate = date(row.date ?? row.transaction_date);
+    const bankDate = date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date);
+    return Number.isFinite(rowDate) && Number.isFinite(bankDate) && Math.abs(rowDate - bankDate) <= 7 * DAY &&
+      Number.isFinite(Number(row.amount)) && Math.abs(Number(row.amount) - Number(transaction.amount)) < 0.005;
+  }
   if (row.source === "bill") {
     const rowDate = date(row.date ?? row.transaction_date);
     const bankDate = date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date);

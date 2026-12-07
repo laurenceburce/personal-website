@@ -12,6 +12,25 @@ const account = (id, type, balance, currency = "USD") => ({ id, name: `Account $
 const movement = (accountId, amount, currency = "USD", extra = {}) => ({ accountId, amount, currency, ...extra });
 const flow = (id, date, moves, extra = {}) => ({ id, date, source: "manual", kind: "expense", amount: 10, accountMovements: moves, ...extra });
 
+test("bank availability is shown separately while projections subtract pending holds from posted balances once", () => {
+  const date = "2026-12-07";
+  const accounts = [{ ...account(1, "checking", 2527.90), isLinked: true, nativeAvailableBalance: 308.26 },
+    { ...account(2, "savings", 186.06), isLinked: true, nativeAvailableBalance: 186.06 },
+    { ...account(28, "savings", 250), isLinked: true, nativeAvailableBalance: 250 },
+    { ...account(32, "credit", 1075.39), isLinked: true, nativeAvailableBalance: 10000 }];
+  const before = structuredClone(accounts);
+  const hold = flow("pending-holds", date, [movement(1, -2219.64)], { bankPending: true, amount: 2219.64, currency: "USD" });
+  const analytics = getLivePlannerAnalytics({ accounts, rows: [hold], today: date, range: { startDate: date, endDate: date } });
+  assert.equal(analytics.assets.USD.current, 2963.96, "posted balances remain the calculation baseline");
+  assert.equal(analytics.assets.USD.available, 744.32);
+  assert.equal(analytics.assets.USD.projected, 744.32);
+  assert.equal(analytics.assets.USD.availableChange, 0, "the comparison does not subtract the same holds twice");
+  assert.equal(analytics.accounts.find((item) => item.id === 1).available, 308.26);
+  assert.equal(analytics.debt.USD.current, 1075.39);
+  assert.equal(analytics.debt.USD.available, undefined, "available card credit cannot become available cash");
+  assert.deepEqual(accounts, before);
+});
+
 test("provider payment metadata preserves historical card debt until its confirmed receiving date", () => {
   const today = "2026-12-07";
   const accounts = [account(1, "checking", 2132.90), { ...account(32, "credit", 1075.39), isLinked: true,

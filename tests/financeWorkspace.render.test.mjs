@@ -2494,6 +2494,86 @@ test("a card-received payment keeps one pending checking withdrawal without rest
   assert.equal(settled.initialActivity.accounts[1].nativeCurrentBalance, 581.06);
 });
 
+test("USD availability reconciles all five withdrawals once while the December conversion keeps its recorded peso receipt", () => {
+  const today = "2026-12-07";
+  const accounts = [
+    { id: 1, name: "US checking", type: "checking", currency: "USD", isLinked: true, nativeCurrentBalance: 2527.90, nativeAvailableBalance: 308.26 },
+    { id: 2, name: "US savings", type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 186.06, nativeAvailableBalance: 186.06 },
+    { id: 28, name: "Smartly", type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 250, nativeAvailableBalance: 250 },
+    { id: 32, name: "Venture X", mask: "3295", type: "credit", currency: "USD", isLinked: true, nativeCurrentBalance: 1075.39,
+      creditCardAutopayEnabled: true, creditCardAutopayDaysBeforeDue: 7, creditCardDueStatus: "current",
+      creditCardDue: { statementBalance: 1658.16, lastStatementDate: "2026-11-23", dueDate: "2026-12-18", minimumPayment: 0,
+        lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 } },
+    { id: 34, name: "Peso bank", type: "savings", currency: "PHP", nativeCurrentBalance: 10646.06, isLinked: false },
+  ];
+  const conversionId = "entry:conversion:2026-12-04";
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-20", endDate: "2026-12-31",
+    includeIncome: false, includeTransactions: true, includeAnnualReserve: false, includeAllocations: false,
+    accountLinks: { availableUsdAccountId: 1 }, entries: [
+      { id: "conversion", date: "2026-11-20", description: "Convertion", kind: "conversion", currency: "USD", amount: 400,
+        fromAccountId: 1, toAccountId: 34, recurrence: "payday" },
+      { id: "paypal-a", date: today, description: "Subscription A", kind: "expense", amount: 5.99, currency: "USD", accountId: 1 },
+      { id: "paypal-b", date: today, description: "Subscription B", kind: "expense", amount: 19.99, currency: "USD", accountId: 1 }],
+    rowOverrides: [{ rowId: conversionId, date: "2026-12-04", description: "Convertion", amount: 500, receivedAmount: 31540 },
+      { rowId: "entry:conversion:2026-12-18", date: "2026-12-18", description: "Convertion", amount: 900 }],
+    completedRows: [conversionId, "entry:paypal-a", "entry:paypal-b"].map((rowId) => ({ rowId, completedAt: `${today}T12:00:00.000Z` })),
+    restart: { version: 1, date: "2026-11-20", transactionId: 100, coveredEntryIds: [], balances: [
+      { accountId: 1, currency: "USD", type: "checking", balance: 1252.13 },
+      { accountId: 2, currency: "USD", type: "savings", balance: 551.99 },
+      { accountId: 28, currency: "USD", type: "savings", balance: 250 },
+      { accountId: 32, currency: "USD", type: "credit", balance: 1658.16 },
+      { accountId: 34, currency: "PHP", type: "savings", balance: 22977.38 }] } };
+  const own = { planId: "live", planGenerated: true, recordedFromPlan: true };
+  const records = [
+    { ...own, id: 201, date: "2026-12-04", kind: "expense", amount: 500, currency: "USD", accountId: 1,
+      merchant: "Convertion", category: "Transfer", planRowId: conversionId, awaitingBankSync: true },
+    { ...own, id: 202, date: "2026-12-04", kind: "income", amount: 31540, currency: "PHP", accountId: 34,
+      merchant: "Convertion", category: "Transfer", planRowId: conversionId, manualPlannerSource: true },
+    { ...own, id: 203, date: today, kind: "expense", amount: 5.99, currency: "USD", accountId: 1,
+      merchant: "Subscription A", category: "Software", planRowId: "entry:paypal-a", awaitingBankSync: true },
+    { ...own, id: 204, date: today, kind: "expense", amount: 19.99, currency: "USD", accountId: 1,
+      merchant: "Subscription B", category: "Software", planRowId: "entry:paypal-b", awaitingBankSync: true },
+    { id: 205, date: "2026-12-06", kind: "expense", amount: 35.50, currency: "USD", accountId: 1,
+      merchant: "Rmtly Card 9651", category: "Transfer Out", provider: "plaid", pending: true },
+  ];
+  const props = fixture("plans", 0, { plans: [plan], salary: { amount: 0, currency: "USD", firstPayDate: "2026-11-20", payFrequency: "biweekly" },
+    bills: [], allocations: [] }, { month: "2026-12", balanceAsOf: today, accounts, transactions: records,
+    bankPaymentTransactions: records, bankPaymentEvidenceComplete: true });
+  props.today = today;
+  const range = livePlanner.getLivePlannerComputationRange(props.initialPlannerRange, today);
+  props.initialPlanActivity = { configured: true, from: range.startDate, to: range.endDate, transactions: records,
+    creditCardPaymentTransactions: records, balanceTransactions: records.filter((row) => !row.pending),
+    balanceHistoryFrom: plan.restart.date, balanceHistoryThrough: today, balanceHistoryComplete: true };
+  const before = structuredClone(props);
+  const rows = table(props).rows;
+  const holds = rows.filter((row) => row.bankPending || row.bankPaymentInTransit);
+  const debits = holds.flatMap((row) => row.accountMovements || []).filter((move) => move.accountId === 1 && move.amount < 0);
+  assert.equal(debits.length, 5);
+  assert.equal(planner.roundMoney(debits.reduce((sum, move) => sum - move.amount, 0)), 2219.64);
+  const latest = holds.at(-1).accountBalanceSnapshot;
+  const balance = (id) => latest.find((item) => item.accountId === id).balance;
+  assert.equal(balance(1), 308.26);
+  assert.equal(balance(2), 186.06);
+  assert.equal(balance(28), 250);
+  assert.equal(balance(34), 10646.06, "the peso receiving leg already belongs to the manual balance");
+  const conversion = holds.find((row) => row.linkedPlanRowId === conversionId);
+  assert.ok(conversion);
+  assert.equal(conversion.kind, "conversion");
+  assert.equal(conversion.pendingOriginalDate, "2026-12-04");
+  assert.equal(conversion.pendingBankFunding[0].amount, 500);
+  assert.ok(conversion.recordedTransactions.some((row) => Number(row.amount) === 31540));
+  const summary = analytics(props);
+  assert.equal(summary.assets.USD.current, 2963.96);
+  assert.equal(summary.assets.USD.available, 744.32);
+  assert.equal(rows.find((row) => row.id === "entry:conversion:2026-12-18").amount, 900);
+  assert.deepEqual(props, before);
+  const narrow = structuredClone(props);
+  narrow.legacyRange = false;
+  narrow.initialPlannerRange = { startDate: "2026-12-10", endDate: "2026-12-31" };
+  narrow.initialPlanActivity.from = today;
+  assert.equal(analytics(narrow).assets.USD.projected, summary.assets.USD.projected, "narrowing the view cannot lose the older pending funding");
+});
+
 test("workspace live projections follow refreshed accounts despite legacy captured openings", () => {
   const base = fixture("plans", 0).snapshot.document.plans[0];
   const overrides = { bills: [], plans: [{ ...base, openingUsd: 0, startingAccounts: [{ accountId: 1, percentage: 100 }],

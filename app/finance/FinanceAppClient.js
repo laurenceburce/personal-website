@@ -9,6 +9,7 @@ import {
   getSummary,
   getCreditCardObligations,
   getBankPaymentFundingRows,
+  withBankPendingFundingRows,
   localDate,
   addDays,
   money,
@@ -792,12 +793,14 @@ export default function FinanceAppClient({
       plan
         ? buildAccountPlan(projectionPlan, document, rate, {
             accounts,
-            rows: orderPlanRows([...planRows, ...pendingBankPayments.filter((row) =>
-              row.date >= projectionPlan.startDate && row.date <= projectionPlan.endDate)], plan),
+            rows: orderPlanRows(paymentEvidenceComplete && projectionPlan.endDate >= today
+              ? withBankPendingFundingRows(projectionPlan, [...planRows, ...pendingBankPayments.filter((row) =>
+                row.date >= projectionPlan.startDate && row.date <= projectionPlan.endDate)], accounts, paymentEvidence, { today })
+              : planRows, plan),
             today,
           })
         : null,
-    [projectionPlan, document, rate, accounts, planRows, pendingBankPayments, today],
+    [projectionPlan, document, rate, accounts, planRows, pendingBankPayments, paymentEvidence, paymentEvidenceComplete, today],
   );
   const futurePlan = useMemo(() => ({ ...projectionPlan, startDate: today,
     endDate: plannerRange.endDate < today ? today : plannerRange.endDate }), [projectionPlan, today, plannerRange.endDate]);
@@ -818,9 +821,11 @@ export default function FinanceAppClient({
     billMatchAssignments,
   }), [futurePlan, document, rate, today, accounts, planActivity, planRecordsMatch, billMatchAssignments]);
   const futureAccountPlan = useMemo(() => buildAccountPlan(futurePlan, document, rate, { accounts,
-    rows: orderPlanRows([...futurePlanRows, ...pendingBankPayments.filter((row) =>
-      row.date >= futurePlan.startDate && row.date <= futurePlan.endDate)], plan), today }),
-    [futurePlan, document, rate, accounts, futurePlanRows, pendingBankPayments, today]);
+    rows: orderPlanRows(paymentEvidenceComplete && futurePlan.endDate >= today
+      ? withBankPendingFundingRows(futurePlan, [...futurePlanRows, ...pendingBankPayments.filter((row) =>
+        row.date >= futurePlan.startDate && row.date <= futurePlan.endDate)], accounts, paymentEvidence, { today, matchingRows: planRows })
+      : futurePlanRows, plan), today }),
+    [futurePlan, document, rate, accounts, futurePlanRows, planRows, pendingBankPayments, paymentEvidence, paymentEvidenceComplete, today]);
   const pastPlanRows = (accountPlan?.rows || planRows).filter((row) => row.date < today);
   const pastReceiptIds = new Set(pastPlanRows.filter((row) => row.source !== "creditCardDue").flatMap(rowReceiptIds));
   // A paid bill's boundary evidence may already have its own visible history row.

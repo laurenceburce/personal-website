@@ -554,8 +554,8 @@ export async function synchronizeFinancePlanPostings(connection, document, { tod
         AND (t.external_provider IS NOT NULL AND t.external_provider <> '')
         AND (t.transaction_date BETWEEN ? AND ? OR t.external_pending_transaction_id IN (?)
           OR t.external_transaction_id IN (?) OR t.id IN (?)) FOR UPDATE`,
-      [[...new Set(linkedSpecs.map((spec) => spec.accountId))], new Date(Math.min(...dates) - 3 * DAY).toISOString().slice(0, 10),
-        new Date(Math.max(...dates) + 3 * DAY).toISOString().slice(0, 10),
+      [[...new Set(linkedSpecs.map((spec) => spec.accountId))], new Date(Math.min(...dates) - 7 * DAY).toISOString().slice(0, 10),
+        new Date(Math.max(...dates) + 7 * DAY).toISOString().slice(0, 10),
         referenceIds.length ? referenceIds : [""], referenceIds.length ? referenceIds : [""], previousIds.length ? previousIds : [0]]);
     candidates = rows;
   }
@@ -575,9 +575,11 @@ export async function synchronizeFinancePlanPostings(connection, document, { tod
       row.external_pending_transaction_id === reference.externalId && sameSignature(row));
     const ownedPosted = native.filter((row) => !row.pending && row.source_plan_id && sameSignature(row));
     const postedMatches = native.filter((row) => !row.pending && (!spec.pendingOnly || reference) && Math.abs(Number(row.amount) - spec.amount) < 0.005 &&
-      Math.abs(Date.parse(`${dateOnly(row.posting_date || row.transaction_date)}T00:00:00Z`) - Date.parse(`${spec.date}T00:00:00Z`)) <= 3 * DAY &&
+      (Math.abs(Date.parse(`${dateOnly(row.posting_date || row.transaction_date)}T00:00:00Z`) - Date.parse(`${spec.date}T00:00:00Z`)) <= 3 * DAY ||
+        (["conversion", "expense"].includes(spec.signature?.[0]) && pendingPlanMatch(spec, { ...row, pending: true }))) &&
       sameSignature(row) && (!reference || pendingPlanMatch(spec, { ...row, pending: true })));
-    const pendingMatches = native.filter((row) => row.pending && sameSignature(row) && pendingPlanMatch(spec, row));
+    const pendingMatches = native.filter((row) => row.pending && sameSignature(row) && (pendingPlanMatch(spec, row) ||
+      (reference && row.external_provider === reference.provider && row.external_transaction_id === reference.externalId)));
     const ownedPending = pendingMatches.filter((row) => row.source_plan_id);
     const eligible = replacement.length ? replacement : ownedPosted.length ? ownedPosted : postedMatches.length === 1 ? postedMatches
       : ownedPending.length ? ownedPending : pendingMatches.length ? pendingMatches : postedMatches;

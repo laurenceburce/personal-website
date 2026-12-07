@@ -998,6 +998,12 @@ export function getBankPaymentFundingRows(plan, accounts = [], transactions = []
       !claimedDebits.has(String(row.id)) && Math.abs(Number(row.amount) - amount) < 0.005 &&
       Math.abs(dateTime(row.date) - dateTime(date)) <= 7 * DAY_MS && identifiesPaymentCard(row, account));
     if (debits.length === 1) { claimedDebits.add(String(debits[0].id)); continue; }
+    const pendingDebits = transactions.filter((row) => row.pending && Number(row.accountId) === fundingId &&
+      row.currency === account.currency && row.kind === "expense" && Boolean(row.provider || row.external_provider) &&
+      !row.is_provider_removed && row.duplicate_of_id == null && Number.isFinite(dateTime(row.date)) && row.date <= today &&
+      Math.abs(Number(row.amount) - amount) < 0.005 && Math.abs(dateTime(row.date) - dateTime(date)) <= 7 * DAY_MS &&
+      identifiesPaymentCard(row, account));
+    const pendingDebitIds = [...new Set(pendingDebits.map((row) => String(row.id)))];
     // Existing explicit transfers already own their outstanding funding leg.
     if ((plan?.entries || []).some((entry) => entry.kind === "transfer" && Number(entry.fromAccountId) === fundingId &&
         Number(entry.toAccountId) === Number(account.id) && entry.currency === account.currency &&
@@ -1009,9 +1015,150 @@ export function getBankPaymentFundingRows(plan, accounts = [], transactions = []
       fromAccountId: fundingId, toAccountId: Number(account.id), creditAccountId: Number(account.id), amount, currency: account.currency,
       usd: account.currency === "USD" ? -amount : 0, php: account.currency === "PHP" ? -amount : 0,
       completed: false, completionSource: null, receivingCreditReported: true,
+      pendingFundingTransactionIds: pendingDebitIds.length === 1 ? pendingDebitIds : [],
       fundingAccountName: funding.name || "Funding account", receivingAccountName: account.name || "Credit card" });
   }
   return rows;
+}
+
+/** Project each unreflected bank withdrawal once, retaining any already-recorded receiving leg. */
+export function withBankPendingFundingRows(plan, rows = [], accounts = [], transactions = [], { today = localDate(), matchingRows = [] } = {}) {
+  rows = rows.filter((row) => !row.unexplainedBankPendingFunds);
+  const byAccount = new Map(accounts.filter((account) => account.isLinked &&
+    !["credit", "loan"].includes(account.type || account.account_type) && !account.isArchived && !account.is_archived &&
+    !account.isSyncExcluded && !account.is_sync_excluded && !account.mergedIntoAccountId && !account.merged_into_account_id)
+    .map((account) => [Number(account.id), account]));
+  const seen = new Set();
+  const history = transactions.filter((transaction) => {
+    if (transaction.id == null || seen.has(String(transaction.id))) return false;
+    seen.add(String(transaction.id));
+    return Number.isFinite(dateTime(transaction.date)) && transaction.date <= today && !transaction.is_provider_removed &&
+      transaction.duplicate_of_id == null && !isStatementReconciliationTransaction(transaction);
+  });
+  const claimed = new Set(rows.flatMap((row) => [...(row.pendingTransactionIds || []), ...(row.pendingFundingTransactionIds || [])]).map(String));
+  const manual = history.filter((transaction) => transaction.awaitingBankSync && !transaction.pending &&
+    transaction.planId != null && transaction.planRowId != null && transaction.kind === "expense" &&
+    Number(transaction.amount) > 0 && byAccount.get(Number(transaction.accountId))?.currency === transaction.currency &&
+    (!Number.isFinite(dateTime(plan?.restart?.date)) || transaction.date > plan.restart.date ||
+      (transaction.date === plan.restart.date && /^\d+$/.test(String(transaction.id)) && /^\d+$/.test(String(plan.restart.transactionId)) &&
+        BigInt(transaction.id) > BigInt(plan.restart.transactionId))));
+  const providerPending = history.filter((transaction) => transaction.pending && Boolean(transaction.provider || transaction.external_provider) &&
+    transaction.kind === "expense" && Number(transaction.amount) > 0 &&
+    byAccount.get(Number(transaction.accountId))?.currency === transaction.currency);
+  const pending = providerPending.filter((transaction) => !claimed.has(String(transaction.id)));
+  const capacity = new Map([...byAccount].map(([accountId, account]) => {
+    const values = [account.nativeCurrentBalance, account.nativeAvailableBalance];
+    const known = values.every((value) => ["number", "string"].includes(typeof value) && String(value).trim() && Number.isFinite(Number(value)));
+    return [accountId, known ? Math.max(0, roundMoney(Number(values[0]) - Number(values[1]))) : null];
+  }));
+  const useCapacity = (accountId, amount, requireFull = false) => {
+    const remaining = capacity.get(Number(accountId));
+    if (remaining == null || (requireFull && remaining + 0.0000001 < Number(amount))) return false;
+    capacity.set(Number(accountId), Math.max(0, roundMoney(remaining - Number(amount))));
+    return true;
+  };
+  // Actual authorizations own their bank-held funds first. A separately
+  // confirmed card payment can remain a commitment before its bank hold appears.
+  for (const transaction of providerPending) useCapacity(transaction.accountId, transaction.amount);
+  const heldProviderIds = new Set(providerPending.map((transaction) => String(transaction.id)));
+  for (const row of rows.filter((candidate) => candidate.bankPaymentInTransit)) {
+    if (!(row.pendingFundingTransactionIds || []).some((id) => heldProviderIds.has(String(id))))
+      useCapacity(row.fromAccountId, row.amount, true);
+  }
+  const ownerFor = (transaction) => {
+    const entry = (plan?.entries || []).find((candidate) => String(transaction.planRowId) === `entry:${candidate.id}` ||
+      (candidate.recurrence && candidate.recurrence !== "once" && String(transaction.planRowId).startsWith(`entry:${candidate.id}:`) &&
+        Number.isFinite(dateTime(String(transaction.planRowId).slice(`entry:${candidate.id}:`.length)))));
+    const loaded = [...rows, ...matchingRows].find((row) =>
+      (!entry || !["conversion", "transfer"].includes(entry.kind) || row.kind === entry.kind) && row.kind !== "income" &&
+      ([row.id, row.completionKey, row.planRowId, row.matchedForecast?.id]
+      .filter((value) => value != null).some((value) => String(value) === String(transaction.planRowId)) ||
+      String(row.transactionId) === String(transaction.id) || (row.recordedTransactions || [])
+        .some((receipt) => String(receipt.transactionId ?? receipt.id) === String(transaction.id))));
+    if (loaded) return loaded;
+    if (!entry) return null;
+    const recordedTransactions = history.filter((receipt) => String(receipt.planId) === String(transaction.planId) &&
+      String(receipt.planRowId) === String(transaction.planRowId));
+    const receiving = recordedTransactions.find((receipt) => receipt.kind === "income" && !receipt.pending && !receipt.awaitingBankSync &&
+      Number(receipt.accountId) === Number(entry.toAccountId));
+    const reconstructed = { ...entry, id: transaction.planRowId, entryId: entry.id, source: "manual", date: transaction.date,
+      description: transaction.merchant || entry.description, amount: Number(transaction.amount), currency: transaction.currency,
+      recordedTransactions, matchedTransactionIds: recordedTransactions.filter((receipt) => !receipt.pending && !receipt.awaitingBankSync).map((receipt) => receipt.id),
+      ...nativeFlow(transaction.amount, transaction.currency, "expense") };
+    if (entry.kind === "conversion" && receiving) Object.assign(reconstructed, { receivedAmount: Number(receiving.amount),
+      receivingAmountRecorded: Number(receiving.amount), receivingCurrencyRecorded: receiving.currency,
+      ...(receiving.currency === "PHP" ? { php: Number(receiving.amount) } : { usd: Number(receiving.amount) }) });
+    return reconstructed;
+  };
+  const matches = (receipt, transaction) => {
+    if (Number(receipt.accountId) !== Number(transaction.accountId) || receipt.currency !== transaction.currency ||
+        Math.abs(Number(receipt.amount) - Number(transaction.amount)) >= 0.005) return false;
+    if (transaction.planId != null || transaction.planRowId != null)
+      return String(transaction.planId) === String(receipt.planId) && String(transaction.planRowId) === String(receipt.planRowId);
+    const owner = ownerFor(receipt);
+    return pendingPlanMatch({ source: "manual", id: receipt.planRowId, planId: receipt.planId, accountId: receipt.accountId,
+      kind: receipt.kind, currency: receipt.currency, amount: receipt.amount, date: receipt.date, description: receipt.merchant,
+      ...(owner?.kind === "conversion" ? { signature: ["conversion", null, owner.fromAccountId, owner.toAccountId] }
+        : { signature: ["expense", Number(receipt.accountId)] }) }, transaction);
+  };
+  const groups = [];
+  const consumedManual = new Set();
+  for (const receipt of manual) {
+    const owner = ownerFor(receipt);
+    if (owner?.bankPending && !owner.pendingBankFunding) continue;
+    // A confirmed posted replacement already changes the provider balance.
+    // A still-loaded provisional copy cannot reserve the same withdrawal again.
+    if (history.some((transaction) => !transaction.pending && !transaction.awaitingBankSync && Boolean(transaction.provider || transaction.external_provider) &&
+        transaction.kind === "expense" && Number(transaction.accountId) === Number(receipt.accountId) &&
+        transaction.currency === receipt.currency && Math.abs(Number(transaction.amount) - Number(receipt.amount)) < 0.005 &&
+        (String(transaction.planId) === String(receipt.planId) && String(transaction.planRowId) === String(receipt.planRowId)))) continue;
+    const key = `${receipt.planId}:${receipt.planRowId}:${receipt.accountId}:${receipt.currency}`;
+    if (consumedManual.has(key)) continue;
+    consumedManual.add(key);
+    const candidates = pending.filter((transaction) => !claimed.has(String(transaction.id)) && matches(receipt, transaction));
+    const unique = candidates.length === 1 && manual.filter((other) => matches(other, candidates[0])).length === 1 ? candidates[0] : null;
+    // Awaiting a transaction-feed match alone does not establish a new hold:
+    // the bank's posted balance may already include that recorded expense. Its
+    // full native amount must fit bank-held funds not owned by another row.
+    if (!unique && !useCapacity(receipt.accountId, receipt.amount, true)) continue;
+    if (unique) claimed.add(String(unique.id));
+    groups.push({ receipt, owner, providerPending: unique });
+  }
+  for (const transaction of pending) if (!claimed.has(String(transaction.id))) {
+    claimed.add(String(transaction.id));
+    groups.push({ receipt: transaction, providerPending: transaction });
+  }
+  const overrides = new Map();
+  const added = [];
+  for (const { receipt, owner, providerPending } of groups) {
+    const account = byAccount.get(Number(receipt.accountId));
+    const movement = { accountId: Number(receipt.accountId), currency: receipt.currency, amount: roundMoney(receipt.amount) };
+    const row = { ...(owner || {}), id: owner?.id || `bank-pending-funding:${String(receipt.id)}`,
+      source: owner?.source === "transaction" ? "bankPending" : owner?.source || "bankPending",
+      ...(owner?.source === "transaction" ? { pendingOriginalSource: "transaction" } : {}),
+      kind: owner?.kind || "expense", date: today, projectionDate: today,
+      pendingOriginalDate: owner?.pendingOriginalDate || owner?.date || receipt.date, bankPending: true,
+      pendingBankFunding: [movement], completed: false, completionSource: null, recordedInAccounts: false,
+      amount: owner?.amount ?? movement.amount, currency: owner?.currency || receipt.currency,
+      accountId: owner?.accountId ?? Number(receipt.accountId),
+      description: owner?.description || receipt.merchant || "Bank withdrawal pending",
+      pendingTransactionIds: providerPending ? [providerPending.id] : [],
+      unreflectedTransactionIds: [receipt.id], linkedPlanRowId: receipt.planRowId || null,
+      fundingAccountName: account.name || "Bank account" };
+    if (!owner) Object.assign(row, nativeFlow(movement.amount, movement.currency, "expense"));
+    if (owner && rows.some((existing) => existing.id === owner.id)) overrides.set(owner.id, row); else added.push(row);
+  }
+  for (const [accountId, amount] of capacity) if (amount != null && amount >= 0.005) {
+    const account = byAccount.get(accountId);
+    added.push({ id: `bank-pending-other:${accountId}`, source: "bankPending", kind: "expense", date: today,
+      projectionDate: today, pendingOriginalDate: today, bankPending: true, unexplainedBankPendingFunds: true,
+      description: `${account.name || "Bank account"} · other pending bank funds`, accountId, currency: account.currency,
+      ...nativeFlow(amount, account.currency, "expense"), pendingBankFunding: [{ accountId, currency: account.currency, amount }],
+      pendingTransactionIds: [], unreflectedTransactionIds: [], completed: false, completionSource: null,
+      bankAvailableEvidence: { currentBalance: Number(account.nativeCurrentBalance), availableBalance: Number(account.nativeAvailableBalance),
+        amount, asOf: today }, fundingAccountName: account.name || "Bank account" });
+  }
+  return [...rows.map((row) => overrides.get(row.id) || row), ...added].sort((first, second) => first.date.localeCompare(second.date));
 }
 
 function knownCardBalance(value) {

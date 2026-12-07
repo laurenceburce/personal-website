@@ -418,7 +418,7 @@ test("manual account cards show Live planner balances and native starting balanc
   assert.match(debt, /Balance owed[\s\S]*?₱35,457\.95/);
   assert.match(debt, /Starting balance ₱25,000\.00/);
   const linked = articles.find((article) => article.includes("Example Bank"));
-  assert.match(linked, /Current balance[\s\S]*?\$1,000\.00/);
+  assert.match(linked, /Available at bank[\s\S]*?\$1,000\.00/);
   assert.match(linked, /Bank synced/);
   assert.doesNotMatch(linked, /Live planner balance|Starting balance/);
 });
@@ -449,6 +449,31 @@ test("credit cards show full statement amounts and dated dues separately from cu
   assert.match(html, /No accounts in this category/);
 });
 
+test("connected cash accounts lead with bank availability and retain posted balances without using card credit as cash", () => {
+  const checking = { ...bankAccounts[0], id: 1, name: "US Bank checking", nativeCurrentBalance: 2527.90, nativeAvailableBalance: 308.26 };
+  const savings = { ...bankAccounts[1], id: 2, name: "Annual savings", nativeCurrentBalance: 186.06, nativeAvailableBalance: 186.06 };
+  const smartly = { ...bankAccounts[2], id: 3, name: "Smartly savings", nativeCurrentBalance: 250, nativeAvailableBalance: 250 };
+  const card = { ...bankAccounts[0], id: 32, name: "Venture X", type: "credit", nativeCurrentBalance: 1075.39, nativeAvailableBalance: 12000 };
+  const input = [checking, savings, smartly, card];
+  const before = structuredClone(input);
+  const html = render(BankAccountsPanel, { activity: { ...bankActivity, accounts: input }, rate: 63 });
+  const articles = [...html.matchAll(/<article class="fa-account-card[^"]*"[^>]*>([\s\S]*?)<\/article>/g)].map((match) => match[1]);
+  const accountCard = (name) => articles.find((article) => article.includes(`<h4>${name}</h4>`));
+  assert.match(accountCard("US Bank checking"), /Available at bank<\/span><strong class="">\$308\.26<\/strong><small>Posted balance \$2,527\.90/);
+  assert.match(accountCard("Annual savings"), /Available at bank[\s\S]*?\$186\.06/);
+  assert.match(accountCard("Smartly savings"), /Available at bank[\s\S]*?\$250\.00/);
+  assert.doesNotMatch(accountCard("Annual savings"), /Posted balance/);
+  assert.match(accountCard("Venture X"), /Balance owed[\s\S]*?\$1,075\.39/);
+  assert.match(accountCard("Venture X"), /Available credit \$12,000\.00/);
+  assert.doesNotMatch(accountCard("Venture X"), /Available at bank/);
+  assert.deepEqual(input, before);
+  for (const nativeAvailableBalance of [null, undefined, NaN]) {
+    const fallback = render(BankAccountsPanel, { activity: { ...bankActivity, accounts: [{ ...checking, nativeAvailableBalance }] }, rate: 63 });
+    assert.match(fallback, /Current balance[\s\S]*?\$2,527\.90/);
+    assert.doesNotMatch(fallback, /Available at bank/);
+  }
+});
+
 test("payments received by a card keep both bank balances intact while explaining the pending funding debit", () => {
   const checking = { ...bankAccounts[0], id: 1, name: "US Bank checking", nativeCurrentBalance: 2132.90 };
   const card = { ...bankAccounts[0], id: 32, name: "Venture X", type: "credit", nativeCurrentBalance: 1075.39,
@@ -463,7 +488,8 @@ test("payments received by a card keep both bank balances intact while explainin
   const cards = [...html.matchAll(/<article class="fa-account-card[^"]*"[^>]*>([\s\S]*?)<\/article>/g)].map((match) => match[1]);
   const funding = cards.find((item) => item.includes("<h4>US Bank checking</h4>"));
   const receiving = cards.find((item) => item.includes("<h4>Venture X</h4>"));
-  assert.match(funding, /Current balance[\s\S]*?\$2,132\.90/);
+  assert.match(funding, /Available at bank[\s\S]*?\$1,000\.00/);
+  assert.match(funding, /Posted balance \$2,132\.90/);
   assert.match(funding, /Payment to Venture X posted on Dec 5/);
   assert.match(funding, /withdrawal has not posted yet\. \$1,658\.16 remains committed in the planner/);
   assert.match(receiving, /Balance owed[\s\S]*?\$1,075\.39/);

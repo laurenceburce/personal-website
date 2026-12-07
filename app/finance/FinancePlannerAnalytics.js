@@ -32,25 +32,35 @@ export default function FinancePlannerAnalytics({ analytics, loading = false, on
   if (!analytics) return null;
   const { assets, debt, range, hasProjection, cashflow, accounts } = analytics;
   const hasDebt = accounts.some((account) => account.isDebt);
+  const hasBankAvailability = ["USD", "PHP"].some((currency) => assets[currency].hasBankAvailability);
   const value = (amount, currency) => loading ? "—" : balance(amount, currency);
   return <section className="fpla-analytics" aria-label="Current and projected balances" aria-busy={loading}>
     <div className="fpla-section-heading"><div><h2>Your money, looking ahead</h2><p>Compare today’s account funds with what’s coming next.</p></div><span>USD &amp; PHP kept separate</span></div>
     <div className="fpla-balance-cards">
-      {["USD", "PHP"].map((currency) => <article className="fpla-balance-card" key={currency}>
+      {["USD", "PHP"].map((currency) => {
+        const funds = assets[currency];
+        const available = Boolean(funds.hasBankAvailability);
+        const currentDisplay = available ? funds.available : funds.current;
+        const showPosted = available && Number.isFinite(funds.current) && Number.isFinite(currentDisplay) && Math.abs(funds.current - currentDisplay) > 0.005;
+        const displayChange = available ? funds.availableChange : funds.change;
+        const trendPoints = available ? analytics.points.map((point, index) => index === 0 ? { ...point, [currency]: currentDisplay } : point) : analytics.points;
+        return <article className="fpla-balance-card" key={currency}>
         <header><span className="fpla-currency">{currency}</span><span>{currency === "USD" ? "US dollar" : "Philippine peso"} accounts</span></header>
-        <dl className={`fpla-comparison${[assets[currency].current, assets[currency].projected].some((amount) => balance(amount, currency).length > 13) ? " fpla-comparison-long" : ""}`}>
-          <div><dt>Current balance</dt><dd>{balance(assets[currency].current, currency)}<small>Live across your accounts</small></dd></div>
+        <dl className={`fpla-comparison${[currentDisplay, funds.projected].some((amount) => balance(amount, currency).length > 13) ? " fpla-comparison-long" : ""}`}>
+          <div><dt>{available ? "Available now" : "Current balance"}</dt><dd>{balance(currentDisplay, currency)}<small>{showPosted
+            ? <>Posted balance {balance(funds.current, currency)}</> : "Live across your accounts"}</small></dd></div>
           <div><dt>Projected balance</dt><dd className={assets[currency].projected < 0 ? "fpla-negative" : ""}>{hasProjection ? value(assets[currency].projected, currency) : "—"}<small>{hasProjection ? `By ${formatDate(range.endDate, { year: "numeric" })}` : "Choose a future date to project"}</small></dd></div>
         </dl>
-        {hasProjection && <div className={`fpla-change ${assets[currency].change < 0 ? "fpla-change-down" : ""}`}>
-          <span>Projected change</span><strong>{loading ? "—" : changeText(assets[currency].change, currency)}</strong>
+        {hasProjection && <div className={`fpla-change ${displayChange < 0 ? "fpla-change-down" : ""}`}>
+          <span>Projected change</span><strong>{loading ? "—" : changeText(displayChange, currency)}</strong>
         </div>}
-        {!loading && hasProjection && <BalanceTrend points={analytics.points} currency={currency} endDate={range.endDate} />}
+        {!loading && hasProjection && <BalanceTrend points={trendPoints} currency={currency} endDate={range.endDate} />}
         {hasDebt && <div className="fpla-debt"><span>Card &amp; loan balances</span>
           <strong>{balance(debt[currency].current, currency)}{hasProjection && <> <span aria-hidden="true">→</span> {value(debt[currency].projected, currency)}</>}</strong>
           <small>{hasProjection ? "Current → projected" : "Current debt or credit balance"}</small>
         </div>}
-      </article>)}
+      </article>;
+      })}
     </div>
     <div className="fpla-range-summary">
       <div><span>{hasProjection ? "Upcoming in this range" : "Viewing past transactions"}</span><strong>{hasProjection ? loading ? "Updating projection…" : `${analytics.upcomingCount} ${analytics.upcomingCount === 1 ? "planned row" : "planned rows"}` : `${formatDate(range.startDate)} – ${formatDate(range.endDate)}`}</strong></div>
@@ -62,13 +72,19 @@ export default function FinancePlannerAnalytics({ analytics, loading = false, on
     </div>
     {analytics.unassignedCount > 0 && <p className="fpla-note" role="status">{analytics.unassignedCount} upcoming {analytics.unassignedCount === 1 ? "row needs an account" : "rows need accounts"} before {analytics.unassignedCount === 1 ? "it can" : "they can"} update projected balances.</p>}
     {analytics.awaitingBankSyncCount > 0 && <p className="fpla-note">Connected balances stay bank-reported. Some recorded entries are awaiting a bank match.</p>}
+    {hasBankAvailability && <p className="fpla-note">Available funds reflect bank holds. Pending rows do not change the bank-reported balance.</p>}
     {hasProjection && analytics.overdueCount > 0 && <p className="fpla-note">Past planned rows remain in the table for review. Projections start from today’s live balances.</p>}
     {!hasProjection && <p className="fpla-note">Current balances remain live. This date range contains past activity, so it has no future balance projection.</p>}
     {!!accounts.length && <details className="fpla-account-details"><summary>Balances by account <span>{accounts.length}</span></summary>
-      <div className="fpla-account-list">{accounts.map((account) => <article key={account.id}>
+      <div className="fpla-account-list">{accounts.map((account) => {
+        const available = !account.isDebt && account.hasBankAvailability;
+        const currentDisplay = available ? account.available : account.current;
+        const showPosted = available && Number.isFinite(account.current) && Number.isFinite(currentDisplay) && Math.abs(account.current - currentDisplay) > 0.005;
+        return <article key={account.id}>
         <div><strong>{account.name}{account.mask ? ` · •${account.mask}` : ""}</strong><small>{account.isDebt ? "Balance owed" : "Account balance"} · {account.currency}</small></div>
-        <dl><div><dt>Current</dt><dd>{balance(account.current, account.currency)}</dd></div><div><dt>Projected</dt><dd>{hasProjection ? value(account.projected, account.currency) : "—"}</dd></div></dl>
-      </article>)}</div>
+        <dl><div><dt>{available ? "Available now" : "Current"}</dt><dd>{balance(currentDisplay, account.currency)}{showPosted && <small>Posted balance {balance(account.current, account.currency)}</small>}</dd></div><div><dt>Projected</dt><dd>{hasProjection ? value(account.projected, account.currency) : "—"}</dd></div></dl>
+      </article>;
+      })}</div>
     </details>}
   </section>;
 }

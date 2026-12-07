@@ -1244,6 +1244,80 @@ test("a linked scheduled transfer retains stable legs when its bank debit arrive
   assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [771.54, 128.59, 299.87]);
 });
 
+test("a delayed Remitly conversion debit adopts pending and posted bank records without changing its recorded PHP credit", async () => {
+  const conversion = entry({ id: "remitly", date: "2026-12-04", kind: "conversion", amount: 500, currency: "USD",
+    accountId: null, fromAccountId: 1, toAccountId: 34, receivedAmount: 31540, description: "Convertion" });
+  const document = livePlanner([conversion]);
+  document.plans[0].completedRows = [{ rowId: "entry:remitly", completedAt: "2026-12-04T12:00:00.000Z" }];
+  const store = ledger([{ ...bank(1, 2527.90), currency: "USD" }, manual(34, "savings", 0, "PHP")], document);
+  await store.refresh("2026-12-07");
+  const receiving = store.rows().find((row) => row.account_id === 34);
+  const provisionalDebit = store.rows().find((row) => row.account_id === 1);
+  assert.equal(receiving.amount, 31540);
+  assert.equal(provisionalDebit.amount, 500);
+  store.add({ id: 900, transaction_date: "2026-12-07", account_id: 1, kind: "expense", currency: "USD", amount: 500,
+    merchant: "REMITLY TRANSFER", category: "Transfer Out", external_provider: "plaid", external_transaction_id: "remitly-hold", pending: 1 });
+  await store.refresh("2026-12-07"); await store.refresh("2026-12-07");
+  assert.equal(store.rows().length, 2);
+  assert.equal(store.rows().find((row) => row.account_id === 1).id, 900);
+  assert.equal(store.rows().find((row) => row.account_id === 1).pending, 1);
+  assert.deepEqual(store.rows().find((row) => row.account_id === 34), receiving);
+  store.update(900, { is_provider_removed: 1 });
+  store.add({ id: 901, transaction_date: "2026-12-08", account_id: 1, kind: "expense", currency: "USD", amount: 500,
+    merchant: "REMITLY POSTED", category: "Transfer Out", external_provider: "plaid", external_transaction_id: "remitly-posted",
+    external_pending_transaction_id: "remitly-hold", pending: 0 });
+  await store.refresh("2026-12-08"); await store.refresh("2026-12-08");
+  const active = store.rows().filter((row) => !row.is_provider_removed);
+  assert.deepEqual(active.map((row) => row.id).sort((first, second) => first - second), [receiving.id, 901]);
+  assert.equal(financePlanTransactionMetadata(active.find((row) => row.id === 901)).awaitingBankSync, false);
+  assert.equal(store.accounts().find((row) => row.id === 34).nativeCurrentBalance, 31540);
+  assert.deepEqual(active.find((row) => row.account_id === 34), receiving);
+});
+
+test("the extended conversion bank window requires the correct remittance merchant and a unique native leg", async () => {
+  const conversion = entry({ id: "remitly", date: "2026-12-04", kind: "conversion", amount: 500, currency: "USD",
+    accountId: null, fromAccountId: 1, toAccountId: 34, receivedAmount: 31540, description: "Convertion" });
+  for (const merchant of ["REMITLY POSTED", "Unrelated500purchase"]) {
+    const document = livePlanner([conversion]);
+    document.plans[0].completedRows = [{ rowId: "entry:remitly", completedAt: "2026-12-04T12:00:00.000Z" }];
+    const store = ledger([{ ...bank(1, 2027.90), currency: "USD" }, manual(34, "savings", 0, "PHP")], document);
+    await store.refresh("2026-12-07");
+    store.add({ id: 900, transaction_date: "2026-12-08", account_id: 1, kind: "expense", currency: "USD", amount: 500,
+      merchant, external_provider: "plaid", external_transaction_id: "posted500", pending: 0 });
+    await store.refresh("2026-12-08");
+    const imported = store.rows().find((row) => row.id === 900);
+    assert.equal(Boolean(imported.source_plan_id), merchant.startsWith("REMITLY"));
+    assert.equal(store.rows().filter((row) => row.account_id === 1 && row.plan_provisional).length,
+      merchant.startsWith("REMITLY") ? 0 : 1);
+    assert.equal(store.accounts().find((row) => row.id === 34).nativeCurrentBalance, 31540);
+  }
+});
+
+test("a processor-labeled PayPal hold adopts a unique vendor expense and follows its later posted replacement", async () => {
+  const purchase = entry({ id: "vendor", date: "2026-12-07", description: "Vendor subscription", amount: 5.99,
+    currency: "USD", accountId: 1 });
+  const document = livePlanner([purchase]);
+  document.plans[0].completedRows = [{ rowId: "entry:vendor", completedAt: "2026-12-07T12:00:00.000Z" }];
+  const store = ledger([{ ...bank(1, 2527.90), currency: "USD" }], document);
+  await store.refresh("2026-12-07");
+  store.add({ id: 900, transaction_date: "2026-12-07", account_id: 1, kind: "expense", currency: "USD", amount: 5.99,
+    merchant: "PAYPAL TRANSFER", category: "Transfer Out", external_provider: "plaid", external_transaction_id: "paypal-pending", pending: 1 });
+  await store.refresh("2026-12-07"); await store.refresh("2026-12-07");
+  assert.equal(store.rows().length, 1);
+  assert.equal(store.rows()[0].id, 900);
+  assert.equal(store.rows()[0].pending, 1);
+  store.update(900, { is_provider_removed: 1 });
+  store.add({ id: 901, transaction_date: "2026-12-11", account_id: 1, kind: "expense", currency: "USD", amount: 5.99,
+    merchant: "PAYPAL FINAL LABEL", category: "Transfer Out", external_provider: "plaid", external_transaction_id: "paypal-posted",
+    external_pending_transaction_id: "paypal-pending", pending: 0 });
+  await store.refresh("2026-12-11"); await store.refresh("2026-12-11");
+  assert.equal(store.rows().filter((row) => !row.is_provider_removed).length, 1);
+  const posted = store.rows().find((row) => row.id === 901);
+  assert.equal(posted.source_plan_row_id, "entry:vendor");
+  assert.equal(financePlanTransactionMetadata(posted).awaitingBankSync, false);
+  assert.ok(!store.rows().some((row) => row.plan_provisional));
+});
+
 test("ambiguous bank imports cannot consume a marked scheduled receipt", async () => {
   const { document, accounts } = completedLinkedSavings();
   document.plans[0].completedRows = document.plans[0].completedRows.filter((row) => row.rowId.startsWith("allocation:"));

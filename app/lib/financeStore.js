@@ -1184,7 +1184,7 @@ export async function getFinanceActivity({ month } = {}) {
           [window.historyStart, window.nextMonthStart],
         ),
       ]);
-    const bankPaymentActivity = await getFinanceCreditCardPaymentActivity(database, { from: window.today, to: window.today });
+    const bankPaymentActivity = await getFinanceCreditCardPaymentActivity(database, { from: window.today, to: window.today }, { includePending: true });
     const accountRows = accountResult[0].filter(
       (row) => !row.is_archived && !row.merged_into_account_id,
     );
@@ -1462,7 +1462,7 @@ async function getFinanceBalanceHistory(database, range, currentDate) {
 // Statement evidence can precede a plan's start (or post after its end). Keep
 // purchases and payments separate from visible flows so a reserved annual
 // charge can be linked to its statement without replaying the original charge.
-async function getFinanceCreditCardPaymentActivity(database, range) {
+async function getFinanceCreditCardPaymentActivity(database, range, { includePending = false } = {}) {
   const empty = {
     creditCardPaymentTransactions: [],
     creditCardPaymentLimitHit: false,
@@ -1512,7 +1512,7 @@ async function getFinanceCreditCardPaymentActivity(database, range) {
       LEFT JOIN personal_finance_accounts a ON a.id = t.account_id
       LEFT JOIN personal_finance_connections c ON c.id = a.connection_id
       WHERE t.duplicate_of_id IS NULL AND t.is_provider_removed = 0
-        AND t.currency IN ('USD', 'PHP') AND t.pending = 0
+        AND t.currency IN ('USD', 'PHP') ${includePending ? "" : "AND t.pending = 0"}
         AND t.transaction_date >= ? AND t.transaction_date <= ?
       ORDER BY t.transaction_date ASC, t.id ASC LIMIT 10001`, [from, to]);
     const transactions = rows.slice(0, 10000).map(mapTransaction)

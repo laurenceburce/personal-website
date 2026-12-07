@@ -359,6 +359,7 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
     const transactions = (row.recordedTransactions || []).filter((transaction) => {
       const key = String(transaction.transactionId ?? transaction.id);
       if (visibleTransactionIds.has(key) || usedEmbeddedTransactions.has(key) || transaction.pending ||
+          (row.pendingBankFunding && transaction.awaitingBankSync && accountById.get(Number(transaction.accountId))?.isLinked) ||
           !["income", "expense"].includes(transaction.kind) ||
           !["USD", "PHP"].includes(transaction.currency) || !(Number(transaction.amount) > 0)) return false;
       usedEmbeddedTransactions.add(key);
@@ -497,6 +498,9 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
             `${row.description}: assign payment and reserve accounts to track its complete cash movement.`,
           );
       }
+    } else if (row.pendingBankFunding) {
+      movements = row.pendingBankFunding.map((funding) => movement(funding.accountId, -funding.amount, funding.currency,
+        "paymentFundingPending", row.description)).filter(Boolean);
     } else if (row.bankPaymentInTransit) {
       // The card's reported balance already contains the receiving credit.
       // Reserve only the funding withdrawal; no reserve or second card credit

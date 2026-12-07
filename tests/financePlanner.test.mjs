@@ -16,6 +16,7 @@ import {
   getCreditCardPaymentDate,
   getBankPaymentFundingRows,
   getProviderCardPaymentHistory,
+  withBankPendingFundingRows,
   getPlanOpening,
   getSummary as summarize,
   localDate,
@@ -23,6 +24,7 @@ import {
 } from "../app/lib/financePlanner.mjs";
 import { getPlanRowOrderId } from "../app/lib/financePlanRowOrder.mjs";
 import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
+import { getLivePlannerAnalytics, withLivePlannerBalances } from "../app/lib/financeLivePlanner.mjs";
 
 const getSummary = (document, rate, asOf = "2026-11-02") =>
   summarize(document, rate, asOf);
@@ -162,6 +164,110 @@ test("a generic issuer ACH identifies a unique matching payment intent across ca
     .map((row) => row.toAccountId), [32, 33], "one generic debit cannot be assigned to either of two equal issuer payments");
   assert.deepEqual(getBankPaymentFundingRows(plan, [...accounts, ambiguous], [...transactions, { ...debit, merchant: "CAPITAL ONE MOBILE PYMT 3295" }], { today })
     .map((row) => row.toAccountId), [33], "a card's last four digits establish ownership of an otherwise ambiguous debit");
+});
+
+test("all five unreflected checking withdrawals reconcile from posted funds without replaying a PHP conversion", () => {
+  const { today, accounts: originalAccounts, plan: originalPlan } = receivedCardPaymentFixture();
+  const accounts = originalAccounts.map((account) => account.id === 1 ? { ...account, nativeCurrentBalance: 2527.90,
+    nativeAvailableBalance: 308.26 } : account.id === 2 ? { ...account, nativeCurrentBalance: 186.06 } : account);
+  accounts.push({ id: 28, name: "Smartly", type: "savings", currency: "USD", nativeCurrentBalance: 250, isLinked: true },
+    { id: 34, name: "PHP receiving account", type: "savings", currency: "PHP", nativeCurrentBalance: 50000 });
+  const conversion = { id: "convert", date: "2026-12-04", description: "Convertion", kind: "conversion", amount: 500,
+    currency: "USD", fromAccountId: 1, toAccountId: 34, receivedAmount: 31540, recurrence: "biweekly" };
+  const plan = { ...originalPlan, restart: { date: "2026-11-20", transactionId: 100, balances: [] }, entries: [conversion],
+    rowOverrides: [{ rowId: "entry:convert:2026-12-18", date: "2026-12-18", description: "Next conversion", amount: 900 }] };
+  const cash = [
+    { id: 50866, date: "2026-12-04", amount: 500, merchant: "Convertion", planRowId: "entry:convert:2026-12-04" },
+    { id: 75847, date: today, amount: 5.99, merchant: "PayPal", planRowId: "entry:paypal-small" },
+    { id: 75996, date: today, amount: 19.99, merchant: "PayPal", planRowId: "entry:paypal-large" },
+  ].map((row) => ({ ...row, accountId: 1, currency: "USD", kind: "expense", planId: "live", awaitingBankSync: true }));
+  const received = { id: 34884, date: "2026-12-04", accountId: 34, currency: "PHP", amount: 31540,
+    kind: "income", planId: "live", planRowId: "entry:convert:2026-12-04", awaitingBankSync: false };
+  const remitly = { id: 73025, date: "2026-12-06", accountId: 1, currency: "USD", amount: 35.50,
+    kind: "expense", merchant: "RMTLY Card 9651", provider: "plaid", pending: true };
+  const transactions = [...cash, received, remitly];
+  const owners = cash.map((receipt, index) => ({ id: receipt.planRowId, entryId: index ? "paypal" : "convert", source: "manual",
+    date: receipt.date, description: receipt.merchant, kind: index ? "expense" : "conversion", currency: "USD", amount: receipt.amount,
+    ...(index ? { accountId: 1 } : { fromAccountId: 1, toAccountId: 34, receivedAmount: 31540, usd: -500, php: 31540 }),
+    completed: true, completionSource: "plan", recordedTransactions: index ? [receipt] : [receipt, received] }));
+  const future = { ...conversion, id: "entry:convert:2026-12-18", date: "2026-12-18", amount: 900, receivedAmount: 56772,
+    source: "manual", completed: false };
+  const bankPayment = getBankPaymentFundingRows(plan, accounts, transactions, { today });
+  const before = structuredClone({ accounts, plan, transactions, owners, future });
+  const recordedExpenseOwners = owners.map((owner, index) => index ? { ...owner, source: "transaction",
+    id: `transaction:${cash[index].id}`, transactionId: cash[index].id, planRowId: cash[index].planRowId } : owner);
+  for (const existingRows of [[...owners, ...bankPayment, future], [...recordedExpenseOwners, ...bankPayment, future], [...bankPayment, future]]) {
+    const combined = withBankPendingFundingRows(plan, existingRows, accounts, transactions, { today });
+    assert.equal(combined.filter((row) => row.pendingBankFunding).length, 4);
+    const projected = buildAccountPlan(plan, { salary: {}, bills: [], allocations: [] }, 63, { accounts, rows: combined, today }).rows;
+    const todayClosing = projected.filter((row) => row.date <= today).at(-1);
+    assert.equal(todayClosing.accountBalances[1], 308.26, "posted checking2527.90 less2219.64 pending equals bank availability");
+    assert.equal(todayClosing.accountBalances[2], 186.06);
+    assert.equal(todayClosing.accountBalances[28], 250);
+    assert.equal(todayClosing.accountBalances[34], 50000, "the existing31540 PHP receiving credit is not projected a second time");
+    const todayRows = projected.filter((row) => row.date <= today);
+    const analytics = getLivePlannerAnalytics({ accounts, rows: todayRows, range: { startDate: today, endDate: today }, today });
+    assert.equal(analytics.accounts.find((account) => account.id === 1).projected, 308.26);
+    assert.equal(withLivePlannerBalances({ accounts, rows: todayRows, today }).at(-1).projectedBalanceUsd, 744.32);
+    assert.equal(projected.find((row) => row.id === future.id).amount, 900);
+    assert.equal(projected.find((row) => row.id === future.id).accountBalances[34], 106772);
+    assert.equal(projected.filter((row) => row.linkedPlanRowId === "entry:convert:2026-12-04").length, 1);
+  }
+  const smallHoldAccounts = accounts.map((account) => account.id === 1 ? { ...account, nativeAvailableBalance: 2492.40 } : account);
+  const smallHoldRows = withBankPendingFundingRows(plan, [...owners, ...bankPayment], smallHoldAccounts, transactions, { today });
+  assert.deepEqual(smallHoldRows.filter((row) => row.pendingBankFunding).map((row) => row.pendingBankFunding[0].amount), [35.50],
+    "a real35.50 authorization owns the entire35.50 bank hold; it cannot promote unrelated500/PayPal provisional receipts");
+  assert.equal(smallHoldRows.filter((row) => row.bankPaymentInTransit).length, 1,
+    "a separately confirmed card payment remains an unheld cash commitment");
+  const extraHoldAccounts = accounts.map((account) => account.id === 1 ? { ...account, nativeAvailableBalance: 296.26 } : account);
+  const extraHoldRows = withBankPendingFundingRows(plan, [...owners, ...bankPayment], extraHoldAccounts, transactions, { today });
+  const residual = extraHoldRows.filter((row) => row.unexplainedBankPendingFunds);
+  assert.equal(residual.length, 1);
+  assert.equal(residual[0].amount, 12);
+  assert.equal(residual[0].transactionId, undefined, "unexplained held funds are a projection, not an invented posted transaction");
+  const extraProjection = buildAccountPlan(plan, { salary: {}, bills: [], allocations: [] }, 63,
+    { accounts: extraHoldAccounts, rows: extraHoldRows, today }).rows;
+  assert.equal(extraProjection.at(-1).accountBalances[1], 296.26);
+  assert.equal(withBankPendingFundingRows(plan, extraHoldRows, extraHoldAccounts, transactions, { today })
+    .filter((row) => row.unexplainedBankPendingFunds).length, 1, "refresh recomputes one residual hold without duplicating it");
+  assert.deepEqual({ accounts, plan, transactions, owners, future }, before);
+});
+
+test("pending provider authorizations share the existing PayPal, conversion and card funding commitments once", () => {
+  const { today, accounts, plan } = receivedCardPaymentFixture();
+  const chosen = { ...plan, entries: [{ id: "convert", date: "2026-12-04", kind: "conversion", amount: 500,
+    description: "Convertion", currency: "USD", fromAccountId: 1, toAccountId: 34 }] };
+  const manual = [{ id: 1, date: "2026-12-04", merchant: "Convertion", amount: 500, planRowId: "entry:convert" },
+    { id: 2, date: today, merchant: "PayPal", amount: 5.99, planRowId: "entry:paypal" }]
+    .map((row) => ({ ...row, accountId: 1, currency: "USD", kind: "expense", planId: "live", awaitingBankSync: true }));
+  const holds = [{ id: 3, date: today, merchant: "REMITLY TRANSFER", amount: 500 },
+    { id: 4, date: today, merchant: "PAYPAL Google", amount: 5.99 },
+    { id: 5, date: today, merchant: "CAPITAL ONE MOBILE PYMT", amount: 1658.16 }]
+    .map((row) => ({ ...row, accountId: 1, currency: "USD", kind: "expense", provider: "plaid", pending: true }));
+  const transactions = [...manual, ...holds, { ...holds[0] }];
+  const cardRows = getBankPaymentFundingRows(chosen, accounts, transactions, { today });
+  assert.deepEqual(cardRows[0].pendingFundingTransactionIds, ["5"]);
+  const result = withBankPendingFundingRows(chosen, cardRows, accounts, transactions, { today });
+  assert.equal(result.length, 3, "each of three real withdrawals has one projection owner");
+  assert.equal(Math.round(result.reduce((sum, row) => sum + (row.pendingBankFunding?.[0].amount || (row.bankPaymentInTransit ? row.amount : 0)), 0) * 100), 216415);
+  const posted = holds.slice(0, 2).map((row, index) => ({ ...row, id: 10 + index, pending: false,
+    planId: "live", planRowId: manual[index].planRowId }));
+  const settled = withBankPendingFundingRows(chosen, cardRows, accounts, [...manual, ...posted], { today });
+  assert.equal(settled.filter((row) => row.pendingBankFunding).length, 0, "provider-posted replacements do not retain provisional cash reservations");
+});
+
+test("a recorded bank expense awaiting its feed match stays recorded without provider hold or availability evidence", () => {
+  const { today, accounts, plan } = receivedCardPaymentFixture();
+  const transaction = { id: 70001, date: today, accountId: 1, kind: "expense", currency: "USD", amount: 100,
+    merchant: "Already recorded expense", awaitingBankSync: true, planId: "live", planRowId: "entry:recorded" };
+  const recorded = { ...transaction, id: "entry:recorded", source: "manual", completed: true, completionSource: "plan" };
+  for (const selected of [accounts, accounts.map((account) => account.id === 1 ? { ...account, nativeAvailableBalance: account.nativeCurrentBalance } : account)]) {
+    const result = withBankPendingFundingRows(plan, [recorded], selected, [transaction], { today });
+    assert.deepEqual(result, [recorded]);
+  }
+  const hold = { ...transaction, id: 70002, provider: "plaid", pending: true, awaitingBankSync: false };
+  const confirmed = withBankPendingFundingRows(plan, [recorded], accounts, [transaction, hold], { today });
+  assert.equal(confirmed[0].bankPending, true, "a matching real pending bank authorization is independent hold evidence");
 });
 
 test("a statement correction remains ledger activity without paying a card statement or matching forecasts", () => {

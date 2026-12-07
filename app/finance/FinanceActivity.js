@@ -2002,7 +2002,10 @@ export function BankAccountsPanel({
                         );
                         const liability = ["credit", "loan"].includes(account.type);
                         const plannerBalance = account.balanceSource === "livePlanner";
-                        const balance = account.nativeCurrentBalance;
+                        const bankAvailable = account.isLinked && !liability && Number.isFinite(account.nativeAvailableBalance);
+                        const balance = bankAvailable ? account.nativeAvailableBalance : account.nativeCurrentBalance;
+                        const postedBalance = account.nativeCurrentBalance;
+                        const showPostedBalance = bankAvailable && Number.isFinite(postedBalance) && Math.abs(postedBalance - balance) > 0.005;
                         const hasBalance =
                           balance !== null &&
                           balance !== undefined &&
@@ -2012,7 +2015,7 @@ export function BankAccountsPanel({
                         const nativeDisplay = creditBalance
                           ? Math.abs(Number(balance))
                           : balance;
-                        const label = !hasBalance
+                        const label = bankAvailable ? "Available at bank" : !hasBalance
                           ? "Current balance"
                           : liability
                             ? creditBalance
@@ -2073,6 +2076,7 @@ export function BankAccountsPanel({
                                   currency={account.currency}
                                 />
                               </strong>
+                              {showPostedBalance && <small>Posted balance <NativeMoney value={postedBalance} currency={account.currency} /></small>}
                               {hasBalance &&
                                 supported &&
                                 account.currency !== currency && (
@@ -2225,7 +2229,7 @@ export function BankAccountsPanel({
                                 Number.isFinite(Number(account.openingBalance)) && (
                                   <small>Starting balance <NativeMoney value={account.openingBalance} currency={account.currency} /></small>
                                 )}
-                              {account.nativeAvailableBalance !== null &&
+                              {!bankAvailable && account.nativeAvailableBalance !== null &&
                                 account.nativeAvailableBalance !== undefined && (
                                   <small>
                                     {liability ? "Available credit" : "Available"}{" "}

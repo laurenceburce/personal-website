@@ -372,6 +372,13 @@ additional schedule and savings-target columns.
   a corresponding transfer. Matching the posted bank debit clears the pending
   commitment. Reported payment observations are retained across statement cycles
   so a delayed transaction feed cannot erase their historical effect.
+  Linked checking and savings show **Available at bank** prominently, with their
+  posted balance shown separately. The planner starts from posted balances and
+  projects each pending withdrawal once. Pending conversion funding stays linked
+  to its original occurrence and retains any recorded receiving amount. Bank
+  authorizations replace their matching local commitments; unmatched holds appear
+  separately. Any remaining held funds without transaction details are labeled
+  **Other bank pending funds** until the bank supplies those details.
   Statement reconciliation entries appear as read-only **Balance adjustments**.
   They correct tracked card debt without counting as income, spending, or a card
   payment. Purchases outside the issued statement remain part of current debt.

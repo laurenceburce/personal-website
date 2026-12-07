@@ -158,7 +158,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
     balance: balances.get(Number(account.id)) ?? null, isDebt: isDebt(account) }));
   const seen = new Set();
   const pendingOwners = new Set(rows.filter((row) => row.bankPending || row.bankPendingRemoved)
-    .flatMap((row) => [row.id, row.completionKey]).filter(Boolean).map(String));
+    .flatMap((row) => [row.id, row.completionKey, row.linkedPlanRowId, row.matchedForecast?.id]).filter(Boolean).map(String));
   const history = [...historyTransactions, ...getProviderCardPaymentHistory(selected, historyTransactions, { today })].flatMap((transaction) => {
     const key = transactionKey(transaction.id);
     if (!key || seen.has(key) || transaction.pending || (transaction.awaitingBankSync &&
@@ -317,6 +317,9 @@ export function getLivePlannerAnalytics({ accounts = [], rows = [], range, today
     Object.hasOwn(account, "nativeCurrentBalance") ? account.nativeCurrentBalance : account.currentBalance,
   )]));
   const projected = new Map(current);
+  const hasBankAvailability = (account) => account.isLinked && !isDebt(account) && nativeMoney(account.nativeAvailableBalance) != null;
+  const available = new Map(supported.map((account) => [Number(account.id), hasBankAvailability(account)
+    ? nativeMoney(account.nativeAvailableBalance) : current.get(Number(account.id))]));
   const hasProjection = safeRange.endDate >= today;
   const currentAssets = Object.fromEntries(CURRENCIES.map((currency) => [currency, sumBalances(supported, current, currency, false)]));
   const cashflow = Object.fromEntries(CURRENCIES.map((currency) => [currency, { income: 0, payments: 0, net: 0 }]));
@@ -364,7 +367,11 @@ export function getLivePlannerAnalytics({ accounts = [], rows = [], range, today
   const summary = (debt) => Object.fromEntries(CURRENCIES.map((currency) => {
     const value = sumBalances(supported, current, currency, debt);
     const end = hasProjection ? sumBalances(supported, projected, currency, debt) : null;
-    return [currency, { current: value, projected: end, change: value == null || end == null ? null : roundMoney(end - value) }];
+    const hasAvailability = !debt && supported.some((account) => account.currency === currency && hasBankAvailability(account));
+    const availableNow = hasAvailability ? sumBalances(supported, available, currency, false) : null;
+    return [currency, { current: value, projected: end, change: value == null || end == null ? null : roundMoney(end - value),
+      ...(hasAvailability ? { available: availableNow, hasBankAvailability: true,
+        availableChange: availableNow == null || end == null ? null : roundMoney(end - availableNow) } : {}) }];
   }));
   for (const currency of CURRENCIES) cashflow[currency].net = roundMoney(cashflow[currency].income - cashflow[currency].payments);
   return {
@@ -375,7 +382,9 @@ export function getLivePlannerAnalytics({ accounts = [], rows = [], range, today
       const value = current.get(Number(account.id));
       const end = hasProjection ? projected.get(Number(account.id)) : null;
       return { id: Number(account.id), name: account.name || "Account", mask: account.mask || "", type: account.type || account.account_type,
-        currency: account.currency, current: value, projected: end, change: value == null || end == null ? null : roundMoney(end - value), isDebt: isDebt(account) };
+        currency: account.currency, current: value, projected: end, change: value == null || end == null ? null : roundMoney(end - value), isDebt: isDebt(account),
+        ...(hasBankAvailability(account) ? { available: available.get(Number(account.id)), hasBankAvailability: true,
+          availableChange: end == null ? null : roundMoney(end - available.get(Number(account.id))) } : {}) };
     }),
   };
 }
