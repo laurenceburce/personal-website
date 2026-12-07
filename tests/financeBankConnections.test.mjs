@@ -1138,6 +1138,7 @@ test("credit sync imports the full statement and due date separately from curren
     statementBalance: 350.12, minimumPayment: 25, dueDate: "2026-11-25",
     lastStatementDate: "2026-10-31", lastPaymentDate: "2026-10-25", lastPaymentAmount: 40,
     syncedAt: JSON.parse(updates[0].params[0]).syncedAt,
+    providerPaymentHistory: [{ date: "2026-10-25", amount: 40, source: "plaidLiabilities" }],
   });
   assert.doesNotMatch(updates[0].params[0], /not-stored|unrelated-card/);
   for (const { sql } of queries.filter(({ sql }) => /^UPDATE personal_finance_accounts/.test(sql)))
@@ -1169,7 +1170,9 @@ test("a partial same-cycle liability response retains cached statement details a
   const { api, queries } = syncBackend({ creditDue: cached });
   await api.syncFinanceConnection(3);
   const update = queries.find(({ sql }) => sql.includes("SET credit_card_due_json = ?"));
-  assert.deepEqual(JSON.parse(update.params[0]), cached, "a partial new payment cannot borrow the last payment's amount");
+  assert.deepEqual(JSON.parse(update.params[0]), { ...cached,
+    providerPaymentHistory: [{ date: "2026-11-01", amount: 40, source: "plaidLiabilities" }] },
+  "a partial new payment cannot borrow the last payment's amount");
   assert.deepEqual(update.params.slice(1), ["stale", 2, 3]);
   assert.doesNotMatch(update.sql, /current_balance|opening_balance|available_balance/);
   const locked = queries.find(({ sql }) => sql.startsWith("SELECT credit_card_due_json"));

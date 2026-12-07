@@ -909,6 +909,111 @@ function creditCardPayments(statement, transactions, today, consumedDebits, stat
   };
 }
 
+const postedBankPaymentEvidence = (row, today) => !row.pending && !row.awaitingBankSync &&
+  !row.is_provider_removed && row.duplicate_of_id == null && !isStatementReconciliationTransaction(row) &&
+  Number.isFinite(dateTime(row.date)) && row.date <= today && Number(row.amount) > 0;
+
+function reportedCardPayments(accounts, transactions, today) {
+  const seen = new Set();
+  const posted = transactions.filter((row) => {
+    const key = String(row.id ?? row.transactionId ?? "");
+    if (key && seen.has(key)) return false;
+    if (key) seen.add(key);
+    return postedBankPaymentEvidence(row, today);
+  });
+  return accounts.filter((account) => account.isLinked && (account.type || account.account_type) === "credit" &&
+    !account.isArchived && !account.is_archived && !account.isSyncExcluded && !account.is_sync_excluded &&
+    !account.mergedIntoAccountId && !account.merged_into_account_id).flatMap((account) => {
+    const due = account.creditCardDue;
+    if (!["USD", "PHP"].includes(account.currency)) return [];
+    const observations = [...(account.providerCardPayments || []),
+      { date: due?.lastPaymentDate, amount: due?.lastPaymentAmount }];
+    const payments = new Map();
+    for (const observation of observations) {
+      const date = observation?.date;
+      const amount = Number(observation?.amount);
+      if (!Number.isFinite(dateTime(date)) || date > today || !Number.isFinite(amount) || amount <= 0) continue;
+      const key = `${date}:${Math.round(amount * 100)}`;
+      payments.set(key, { date, amount: roundMoney(amount) });
+    }
+    const claimedReceipts = new Set();
+    return [...payments.values()].sort((first, second) => first.date.localeCompare(second.date) || first.amount - second.amount)
+      .map(({ date, amount }) => {
+        const candidate = posted.filter((row) => !claimedReceipts.has(row) && Number(row.accountId) === Number(account.id) &&
+          row.currency === account.currency && row.kind === "income" && Math.abs(Number(row.amount) - amount) < 0.005 &&
+          Math.abs(dateTime(row.date) - dateTime(date)) <= 7 * DAY_MS)
+          .sort((first, second) => first.date.localeCompare(second.date) || String(first.id).localeCompare(String(second.id)))[0];
+        if (candidate) claimedReceipts.add(candidate);
+        return { account, date, amount, posted, receipts: candidate ? [candidate] : [] };
+      });
+  });
+}
+
+/** Provider-reported receiving credits reconstruct history until the bank feed supplies their rows. */
+export function getProviderCardPaymentHistory(accounts = [], transactions = [], { today = localDate() } = {}) {
+  return reportedCardPayments(accounts, transactions, today).filter((payment) => !payment.receipts.length).map(({ account, date, amount }) => ({
+    id: `provider-payment:${Number(account.id)}:${date}:${Math.round(amount * 100)}`, date,
+    accountId: Number(account.id), accountType: "credit", currency: account.currency, amount, kind: "income",
+    merchant: `${account.name || "Credit card"} · payment received`, category: "Transfer In", providerReportedPayment: true,
+    creditCardPaymentFor: Number(account.id),
+    pending: false,
+  }));
+}
+
+/** A receiving card can post before its funding bank withdraws the money. */
+export function getBankPaymentFundingRows(plan, accounts = [], transactions = [], { today = localDate() } = {}) {
+  const byId = new Map(accounts.map((account) => [Number(account.id), account]));
+  const tokens = (value) => normalizedDescription(value).split(" ").filter((word) => word.length >= 3 &&
+    !["credit", "card", "bank", "account", "checking", "savings", "payment", "payments"].includes(word));
+  const cardIdentityScore = (row, card) => {
+    if (row.creditCardPaymentFor != null) return Number(row.creditCardPaymentFor) === Number(card.id) ? 3 : 0;
+    const words = new Set(normalizedDescription([row.merchant, row.note].filter(Boolean).join(" ")).split(" "));
+    if (card.mask && words.has(String(card.mask))) return 3;
+    if ([card.name, card.officialName].map(tokens).some((name) => name.length && name.every((word) => words.has(word)))) return 2;
+    const institution = tokens(card.institutionName);
+    return institution.length && institution.every((word) => words.has(word)) ? 1 : 0;
+  };
+  const payments = reportedCardPayments(accounts, transactions, today).filter(({ date }) =>
+    !Number.isFinite(dateTime(plan?.restart?.date)) || date > plan.restart.date);
+  const fundingAccountId = (account) => Number(plan?.accountLinks?.[`available${account.currency === "PHP" ? "Php" : "Usd"}AccountId`]);
+  const identifiesPaymentCard = (row, account) => {
+    const eligible = payments.filter((payment) => fundingAccountId(payment.account) === Number(row.accountId) &&
+      payment.account.currency === row.currency && Math.abs(payment.amount - Number(row.amount)) < 0.005 &&
+      Math.abs(dateTime(row.date) - dateTime(payment.date)) <= 7 * DAY_MS)
+      .map((payment) => ({ accountId: Number(payment.account.id), score: cardIdentityScore(row, payment.account) }));
+    const strongest = Math.max(0, ...eligible.map((payment) => payment.score));
+    const identified = new Set(eligible.filter((payment) => strongest > 0 && payment.score === strongest).map((payment) => payment.accountId));
+    return identified.size === 1 && identified.has(Number(account.id));
+  };
+  const claimedDebits = new Set();
+  const rows = [];
+  for (const { account, date, amount, posted } of payments) {
+    const fundingId = fundingAccountId(account);
+    const funding = byId.get(fundingId);
+    if (!funding || funding.currency !== account.currency || ["credit", "loan"].includes(funding.type || funding.account_type) ||
+        funding.isArchived || funding.is_archived || funding.isSyncExcluded || funding.is_sync_excluded ||
+        funding.mergedIntoAccountId || funding.merged_into_account_id) continue;
+    const debits = posted.filter((row) => Number(row.accountId) === fundingId && row.currency === account.currency &&
+      row.kind === "expense" && (!funding.isLinked || Boolean(row.provider || row.external_provider)) &&
+      !claimedDebits.has(String(row.id)) && Math.abs(Number(row.amount) - amount) < 0.005 &&
+      Math.abs(dateTime(row.date) - dateTime(date)) <= 7 * DAY_MS && identifiesPaymentCard(row, account));
+    if (debits.length === 1) { claimedDebits.add(String(debits[0].id)); continue; }
+    // Existing explicit transfers already own their outstanding funding leg.
+    if ((plan?.entries || []).some((entry) => entry.kind === "transfer" && Number(entry.fromAccountId) === fundingId &&
+        Number(entry.toAccountId) === Number(account.id) && entry.currency === account.currency &&
+        (entry.amountMode === "cardBalance" || Math.abs(Number(entry.amount) - amount) < 0.005) &&
+        Math.abs(dateTime(entry.date) - dateTime(date)) <= 7 * DAY_MS)) continue;
+    rows.push({ id: `bank-payment:${Number(account.id)}:${date}:${Math.round(amount * 100)}`, source: "bankPayment", kind: "transfer",
+      date: today, projectionDate: today, cardPaymentPostedDate: date, bankPaymentInTransit: true, fundingDebitPending: true,
+      description: `${account.name || "Credit card"} · payment received; bank withdrawal pending`,
+      fromAccountId: fundingId, toAccountId: Number(account.id), creditAccountId: Number(account.id), amount, currency: account.currency,
+      usd: account.currency === "USD" ? -amount : 0, php: account.currency === "PHP" ? -amount : 0,
+      completed: false, completionSource: null, receivingCreditReported: true,
+      fundingAccountName: funding.name || "Funding account", receivingAccountName: account.name || "Credit card" });
+  }
+  return rows;
+}
+
 function knownCardBalance(value) {
   return ["number", "string"].includes(typeof value) && String(value).trim() && Number.isFinite(Number(value))
     ? roundMoney(value) : null;

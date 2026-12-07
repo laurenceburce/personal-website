@@ -11,12 +11,13 @@ import FinancePlannerToolbar from "./FinancePlannerToolbar";
 import FinancePlannerRowActions from "./FinancePlannerRowActions";
 import "./finance-planner-table.css";
 
-const recorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
+const fundingPending = (row) => Boolean(row.bankPaymentInTransit && row.fundingDebitPending);
+const recorded = (row, today) => !fundingPending(row) && !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
 const accountRecorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts ||
   ["plan", "transaction"].includes(row.completionSource) ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
-const pastDue = (row, today) => !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && (row.source === "creditCardDue"
+const pastDue = (row, today) => !fundingPending(row) && !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && (row.source === "creditCardDue"
   ? row.paymentOverdue ?? (row.dueDate || row.date) < today : row.date < today);
 const signed = (amount, currency) => `${amount > 0 ? "+" : ""}${money(amount, currency)}`;
 const balance = (value, currency) => Number.isFinite(value) ? money(value, currency) : "Unavailable";
@@ -76,6 +77,19 @@ function CardPaymentDetails({ row }) {
     </small>
     {row.carriedPayment && <small className="fpt-card-payment-review">Payment not recorded for {formatDate(scheduled)}. Unpaid amount remains in the projection.</small>}
   </div>;
+}
+
+function PendingCardFundingDetails({ row, accounts }) {
+  if (!fundingPending(row)) return null;
+  const find = (id) => accounts.find((account) => Number(account.id) === Number(id));
+  const card = find(row.toAccountId || row.creditAccountId);
+  const funding = find(row.fromAccountId);
+  return <small className="fpt-pending-evidence">
+    Payment posted to {card ? getPlannerAccountLabel(card, accounts) : "the card"}
+    {row.cardPaymentPostedDate && <> on {formatDate(row.cardPaymentPostedDate)}</>}.
+    {" "}Withdrawal from {funding ? getPlannerAccountLabel(funding, accounts) : "the funding account"} has not posted yet.
+    {" "}{money(row.amount, row.currency)} remains committed in the planner.
+  </small>;
 }
 
 function transactionAmount(row, currency) {
@@ -215,6 +229,9 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
     String(move.transactionId) === String(item.transactionId ?? item.id)));
   const fallbackAmount = fallbackAccountAmount(row, account);
   const debt = ["credit", "loan"].includes(account.type || account.account_type);
+  const pendingFunding = fundingPending(row);
+  const receivingCard = pendingFunding && sameAccount(row.toAccountId || row.creditAccountId, account);
+  const fundingAccount = pendingFunding && sameAccount(row.fromAccountId, account);
   const negative = Number.isFinite(value) && (debt ? value > 0 : value < 0);
   const overdrawn = hasNegativeDepositBalance(row, account, snapshot);
   return <td className={`fpt-account-balance${negative ? " fpt-negative" : ""}${overdrawn ? " fpt-account-overdrawn" : ""}`} data-account-id={account.id}
@@ -226,8 +243,10 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
       {moves.map((move, index) => <AccountChangeTag key={`move-${index}`} amount={move.amount}
         balanceDelta={move.balanceDelta} currency={move.currency || account.currency} debt={debt}
         note={move.label || row.description}/>)}
-      {!moves.length && !receipts.length && fallbackAmount != null &&
+      {!receivingCard && !moves.length && !receipts.length && fallbackAmount != null &&
         <AccountChangeTag amount={fallbackAmount} currency={account.currency} debt={debt} note={row.description}/>}
+      {receivingCard && <span className="fpt-info-tag">Payment posted</span>}
+      {fundingAccount && <span className="fpt-info-tag">Withdrawal pending</span>}
       {row.bankPending ? <span className="fpt-info-tag" title={(row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean).join(" · ")}>Pending at bank</span>
         : row.bankPendingRemoved ? <span className="fpt-info-tag">Pending charge removed</span>
         : row.awaitingBankSync && <span className="fpt-info-tag">Awaiting bank match</span>}
@@ -666,22 +685,23 @@ export default function FinancePlannerTable({
           <strong>{getPlannerAccountLabel(account, allAccountColumns)}</strong><small className="fp-sr-only">{({ checking: "Checking", savings: "Savings", credit: "Credit card", loan: "Loan", cash: "Cash" })[account.type || account.account_type] || "Account"}</small>
         </th>)}</tr>}</thead>
         <tbody>{visible.map((row, index) => {
+          const pendingFunding = fundingPending(row);
           const category = getPlanRowCategory(row);
           const description = getPlannerTransactionLabel(row, accounts);
           const accountContext = rowAccountContext(row, accounts, plan);
           const dayRows = sameDayRows.get(row.date) || [];
           const dayIndex = dayRows.findIndex((item) => String(item.id) === String(row.id));
-          const canReorder = onMoveRow && !row.isOpeningBalance && dayRows.length > 1;
-          const manualEntry = (row.source === "manual" || row.planGenerated) && plan.entries?.find((entry) => entry.id === row.entryId);
+          const canReorder = !pendingFunding && onMoveRow && !row.isOpeningBalance && dayRows.length > 1;
+          const manualEntry = !pendingFunding && (row.source === "manual" || row.planGenerated) && plan.entries?.find((entry) => entry.id === row.entryId);
           const entryToEdit = manualEntry?.kind === "conversion" && (!manualEntry.recurrence || manualEntry.recurrence === "once") && row.recordedConversionAmount > 0
             ? { ...manualEntry, receivedAmount: row.recordedConversionAmount } : manualEntry;
-          const editableOccurrence = row.editable && (["salary", "bill", "allocation", "reserve"].includes(row.source) || (row.source === "manual" && row.recurring));
-          const canRecord = !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && onRecord && (['salary', 'bill', 'creditCardDue'].includes(row.source) ||
+          const editableOccurrence = !pendingFunding && row.editable && (["salary", "bill", "allocation", "reserve"].includes(row.source) || (row.source === "manual" && row.recurring));
+          const canRecord = !pendingFunding && !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && onRecord && (['salary', 'bill', 'creditCardDue'].includes(row.source) ||
             (row.source === "manual" && row.kind === "transfer" && row.amountMode === "cardBalance"));
-          const canToggle = !row.bankPending && !row.bankPendingRemoved && onToggleComplete && row.source !== "creditCardDue" && row.completionSource !== "transaction" &&
+          const canToggle = !pendingFunding && !row.bankPending && !row.bankPendingRemoved && onToggleComplete && row.source !== "creditCardDue" && row.completionSource !== "transaction" &&
             !(row.manualPlannerSource && recorded(row, today));
           const canEdit = manualEntry || editableOccurrence;
-          const actions = canEdit || canToggle || (row.isOverride && onResetOccurrence);
+          const actions = !pendingFunding && (canEdit || canToggle || (row.isOverride && onResetOccurrence));
           const inCurrentBalance = plan.balanceMode !== "snapshot" && accountRecorded(row, today) && row.date <= today;
           const hasRowBalances = ["recorded", "projected"].includes(row.accountBalanceSnapshotKind) &&
             Object.hasOwn(row, "projectedBalanceUsd") && Object.hasOwn(row, "projectedBalancePhp");
@@ -689,7 +709,7 @@ export default function FinancePlannerTable({
           const isToday = row.date === today;
           const done = recorded(row, today);
           const negativeAccounts = allAccountColumns.filter((account) => hasNegativeDepositBalance(row, account));
-          const awaitingBankMatch = row.awaitingBankSync && !row.bankPending && !row.bankPendingRemoved;
+          const awaitingBankMatch = !pendingFunding && row.awaitingBankSync && !row.bankPending && !row.bankPendingRemoved;
           const overdue = pastDue(row, today);
           const reviewPayment = !done && !overdue && row.source === "creditCardDue" && !row.estimated && row.missedPayment;
           return <tr key={row.id} ref={(node) => {
@@ -732,6 +752,7 @@ export default function FinancePlannerTable({
                 </FinancePlannerRowActions>}
               </div>
                 {row.isOpeningBalance ? <span className="fpt-status-pill">Start</span>
+                  : pendingFunding ? <span className="fpt-status-pill fpt-status-pending">Funding pending</span>
                   : row.statementReconciliation ? <span className="fpt-status-pill">Balance adjustment</span>
                   : row.bankPending ? <span className="fpt-status-pill fpt-status-pending">Pending</span>
                   : row.bankPendingRemoved ? <span className="fpt-status-pill fpt-status-review">Review</span>
@@ -747,6 +768,7 @@ export default function FinancePlannerTable({
                 {[...new Set((row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean))].join(" · ") || "Bank charge"} · Pending at bank
               </small>}
               {row.bankPendingRemoved && <small className="fpt-pending-evidence">The bank removed its pending charge. Review this entry before recording it.</small>}
+              <PendingCardFundingDetails row={row} accounts={accounts}/>
               {Number.isFinite(row.amountDifference) && Number.isFinite(row.scheduledAmount) && Math.abs(row.amountDifference) > 0.01 &&
                 <small className="fpt-pending-evidence">Bill estimate {money(row.scheduledAmount, row.currency)} · Bank amount {money(row.amount, row.currency)}</small>}
               <CardPaymentDetails row={row}/>
@@ -785,7 +807,7 @@ export default function FinancePlannerTable({
             .filter(([, value]) => Number.isFinite(value)).map(([label, value, currency]) =>
               <div key={`${label}-${currency}`}><dt>{label} · {currency}</dt><dd>{money(value, currency)}</dd></div>)}
         </dl>
-        <div className="fpt-note-content"><SourceLabel row={row}/>{row.notes && <p>{row.notes}</p>}</div>
+        <div className="fpt-note-content">{fundingPending(row) ? <PendingCardFundingDetails row={row} accounts={accounts}/> : <SourceLabel row={row}/>} {row.notes && <p>{row.notes}</p>}</div>
       </article>)}</div>
     </details>}
   </section>;

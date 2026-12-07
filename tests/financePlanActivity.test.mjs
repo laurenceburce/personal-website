@@ -38,6 +38,53 @@ function historyBackend(t, handler) {
 const historyRow = (id, date, extra = {}) => ({ id, transaction_date: date, kind: "expense", account_id: 1,
   amount: "25.50", currency: "USD", ...extra });
 
+test("account activity loads current card-payment funding evidence even when viewing an older transaction month", async (t) => {
+  const today = activity.financeActivityWindow().today;
+  const due = { statementBalance: 100, lastStatementDate: addDays(today, -20), dueDate: addDays(today, 15),
+    lastPaymentDate: addDays(today, -2), lastPaymentAmount: 100 };
+  const card = { id: 32, name: "Card", account_type: "credit", currency: "USD", current_balance: 50,
+    external_provider: "plaid", external_account_id: "card", credit_card_due_json: JSON.stringify(due) };
+  const debit = historyRow(90, today, { amount: "100.00", external_provider: "plaid", merchant: "Card payment" });
+  const { api, queries } = historyBackend(t, (sql) => {
+    if (sql.startsWith("SELECT a.*, c.institution_name")) return [card];
+    if (sql.startsWith("SELECT a.id, a.credit_card_due_json")) return [card];
+    if (sql.startsWith("SELECT t.*") && sql.includes("t.currency IN ('USD', 'PHP') AND t.pending = 0")) return [debit];
+    return [];
+  });
+  const result = await api.getFinanceActivity({ month: addDays(today, -190).slice(0, 7) });
+  assert.equal(result.configured, true);
+  assert.deepEqual(result.transactions, [], "current evidence never leaks into the selected month's visible history");
+  assert.equal(result.bankPaymentEvidenceComplete, true);
+  assert.deepEqual(result.bankPaymentTransactions.map((row) => row.id), [90]);
+  const evidence = queries.find(({ sql }) => sql.includes("t.currency IN ('USD', 'PHP') AND t.pending = 0"));
+  assert.equal(evidence.params[1], today);
+});
+
+test("failed funding evidence stays unavailable without discarding account balances", async (t) => {
+  const { api } = historyBackend(t, (sql) => {
+    if (sql.startsWith("SELECT a.id, a.credit_card_due_json")) throw new Error("Payment history unavailable");
+    return [];
+  });
+  const result = await api.getFinanceActivity({ month: activity.financeActivityWindow().today.slice(0, 7) });
+  assert.equal(result.configured, true);
+  assert.equal(result.bankPaymentEvidenceComplete, false);
+  assert.deepEqual(result.bankPaymentTransactions, []);
+  assert.match(result.bankPaymentEvidenceWarning, /could not be loaded/);
+});
+
+test("retained provider payments keep their earlier funding evidence available after statement rotation", async (t) => {
+  const today = activity.financeActivityWindow().today;
+  const oldPayment = addDays(today, -120);
+  const card = { id: 32, credit_card_due_json: JSON.stringify({ statementBalance: 75, lastStatementDate: addDays(today, -10),
+    dueDate: addDays(today, 15), lastPaymentDate: addDays(today, -2), lastPaymentAmount: 25,
+    providerPaymentHistory: [{ date: oldPayment, amount: 100, source: "plaidLiabilities" }] }) };
+  const { api, queries } = historyBackend(t, (sql) => sql.startsWith("SELECT a.id, a.credit_card_due_json") ? [card] : []);
+  const result = await api.getFinanceActivity({ month: today.slice(0, 7) });
+  assert.equal(result.bankPaymentEvidenceComplete, true);
+  const evidence = queries.find(({ sql }) => sql.includes("t.currency IN ('USD', 'PHP') AND t.pending = 0"));
+  assert.equal(evidence.params[0], addDays(oldPayment, -7), "an earlier posted bank withdrawal must remain matchable");
+});
+
 test("planner activity exposes pending bank state and the provider's replacement identity without settling it", async (t) => {
   const start = addDays(activity.financeActivityWindow().today, -2);
   const pending = historyRow(90, start, { pending: 1, external_provider: "plaid", external_transaction_id: "authorization",

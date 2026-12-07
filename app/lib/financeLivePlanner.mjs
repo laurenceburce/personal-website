@@ -1,4 +1,4 @@
-import { addDays, localDate, roundMoney } from "./financePlanner.mjs";
+import { addDays, getProviderCardPaymentHistory, localDate, roundMoney } from "./financePlanner.mjs";
 
 const DAY = 86_400_000;
 const CURRENCIES = ["USD", "PHP"];
@@ -136,10 +136,13 @@ export function withLivePlannerBalances({ accounts = [], rows = [], today = loca
 
 const transactionKey = (value) => {
   const key = String(value ?? "").replace(/^transaction:/, "");
+  if (/^provider-payment:\d+:\d{4}-\d{2}-\d{2}:\d+$/.test(key)) return key;
   return /^\d+$/.test(key) && BigInt(key) > 0n ? BigInt(key).toString() : null;
 };
 const compareRecorded = (first, second) => first.date.localeCompare(second.date) ||
-  (BigInt(first.key) < BigInt(second.key) ? -1 : BigInt(first.key) > BigInt(second.key) ? 1 : 0);
+  (/^\d+$/.test(first.key) && /^\d+$/.test(second.key)
+    ? BigInt(first.key) < BigInt(second.key) ? -1 : BigInt(first.key) > BigInt(second.key) ? 1 : 0
+    : first.key.localeCompare(second.key));
 
 /** Reconstruct dated account snapshots, with optional same-day running projections for the table. */
 export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], today = localDate(),
@@ -156,7 +159,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   const seen = new Set();
   const pendingOwners = new Set(rows.filter((row) => row.bankPending || row.bankPendingRemoved)
     .flatMap((row) => [row.id, row.completionKey]).filter(Boolean).map(String));
-  const history = historyTransactions.flatMap((transaction) => {
+  const history = [...historyTransactions, ...getProviderCardPaymentHistory(selected, historyTransactions, { today })].flatMap((transaction) => {
     const key = transactionKey(transaction.id);
     if (!key || seen.has(key) || transaction.pending || (transaction.awaitingBankSync &&
         byId.get(Number(transaction.accountId))?.isLinked && pendingOwners.has(String(transaction.planRowId))) || !Number.isFinite(dateTime(transaction.date)) ||

@@ -22,6 +22,16 @@ test("default filters preserve original rows, chronology, and balances", () => {
   assert.equal(result[0].projectedBalanceUsd, 975);
 });
 
+test("a received card payment awaiting its cash withdrawal remains pending, not overdue or recorded", () => {
+  const payment = row({ id: "bank-payment:3", source: "bankPayment", kind: "transfer", amount: 100,
+    bankPaymentInTransit: true, fundingDebitPending: true, fromAccountId: 1, toAccountId: 3,
+    date: "2026-11-29", completed: true, recordedInAccounts: true });
+  assert.deepEqual(filter([payment], { status: "pending" }), [payment]);
+  assert.deepEqual(filter([payment], { status: "upcoming" }), [payment]);
+  for (const status of ["recorded", "overdue", "done"]) assert.deepEqual(filter([payment], { status }), []);
+  assert.deepEqual(filter([payment], { account: ["3"] }), [payment]);
+});
+
 test("account selections normalize legacy values, duplicates and empty selections without mutating input", () => {
   const selected = ["002", 1, "2", " unassigned ", "unassigned", true, null, {}, [3], -1, 0,
     "", " ", "invalid", "1e2", Number.MAX_SAFE_INTEGER + 1];

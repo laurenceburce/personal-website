@@ -22,12 +22,12 @@ export function getPlannerAccountFilterSelection(value) {
     return accountId(item);
   }).filter(Boolean))];
 }
-const accountRecorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts ||
+const accountRecorded = (row, today) => !row.bankPaymentInTransit && !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts ||
   ["plan", "transaction"].includes(row.completionSource) ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
-const completed = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
+const completed = (row, today) => !row.bankPaymentInTransit && !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
-const pastDue = (row, today) => !row.bankPending && !row.bankPendingRemoved && !completed(row, today) &&
+const pastDue = (row, today) => !row.bankPaymentInTransit && !row.bankPending && !row.bankPendingRemoved && !completed(row, today) &&
   (row.source === "creditCardDue" ? row.paymentOverdue ?? (row.dueDate || row.date) < today : row.date < today);
 const sourceOf = (row) => row.source === "transaction"
   ? row.scheduledSource || row.matchedForecast?.source || row.source : row.source;
@@ -142,10 +142,10 @@ export function filterPlannerTransactions(rows = [], filters = {}, { accounts = 
     if (row.isOpeningBalance) return !filtered;
     const done = completed(row, today);
     const isRecorded = accountRecorded(row, today);
-    if ((selected.status === "pending" && (!row.bankPending || row.bankPendingRemoved)) ||
+    if ((selected.status === "pending" && ((!row.bankPending && !row.bankPaymentInTransit) || row.bankPendingRemoved)) ||
       (selected.status === "removed" && !row.bankPendingRemoved) ||
       (selected.status === "recorded" && !isRecorded) ||
-      (selected.status === "upcoming" && (row.bankPendingRemoved || (!row.bankPending && (done || row.date < today || pastDue(row, today))))) ||
+      (selected.status === "upcoming" && (row.bankPendingRemoved || (!row.bankPending && !row.bankPaymentInTransit && (done || row.date < today || pastDue(row, today))))) ||
       (selected.status === "overdue" && !pastDue(row, today)) ||
       (selected.status === "done" && (!done || isRecorded))) return false;
     if (selected.fromDate && row.date < selected.fromDate) return false;

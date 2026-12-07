@@ -2432,46 +2432,66 @@ test("Refresh activity forces a connected-bank sync and exposes failures while r
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("a confirmed unpaid Venture statement remains in historical card balances and is paid separately from newer charges", () => {
-  const today = "2026-12-06";
-  const card = mapFinanceActivityAccount({ id: 32, name: "Venture X", account_type: "credit", currency: "USD",
-    current_balance: 1075.39, external_provider: "plaid", external_account_id: "venture", connection_id: 2,
-    credit_card_autopay_enabled: 1, credit_card_autopay_days_before_due: 7, credit_card_due_status: "current",
-    credit_card_due_json: JSON.stringify({ statementBalance: 1658.16, lastStatementDate: "2026-11-23", dueDate: "2026-12-18" }),
-    credit_card_balance_reconciliation_json: JSON.stringify({ version: 1, operationId: "confirmed-venture-statement", confirmedAt: today,
-      statementDate: "2026-11-23", dueDate: "2026-12-18", statementBalance: 1658.16 }),
-    credit_card_reconciliation_movement: 1075.39, credit_card_reconciliation_payment_matched: 0, credit_card_reconciliation_as_of: today });
-  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-20", endDate: "2027-01-20",
+test("a card-received payment keeps one pending checking withdrawal without restoring paid debt or spending the reserve twice", () => {
+  const today = "2026-12-07";
+  const checking = { id: 1, name: "U.S. Bank checking", type: "checking", currency: "USD", nativeCurrentBalance: 2132.90,
+    nativeAvailableBalance: 2097.40, isLinked: true };
+  const reserve = { id: 2, name: "Annual savings", type: "savings", currency: "USD", nativeCurrentBalance: 581.06, isLinked: true };
+  const card = { id: 32, name: "Venture X", mask: "3295", type: "credit", currency: "USD", nativeCurrentBalance: 1075.39,
+    isLinked: true, creditCardDueStatus: "current", creditCardAutopayEnabled: true, creditCardAutopayDaysBeforeDue: 7,
+    creditCardDue: { statementBalance: 1658.16, minimumPayment: 0, lastStatementDate: "2026-11-23", dueDate: "2026-12-18",
+      lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 } };
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-20", endDate: "2027-01-31",
     includeIncome: false, includeTransactions: true, includeAnnualReserve: false, includeAllocations: false, entries: [],
-    accountLinks: { availableUsdAccountId: 1 }, restart: { version: 1, date: "2026-11-20", transactionId: 100,
-      balances: [{ accountId: 1, currency: "USD", type: "checking", balance: 2000 },
+    accountLinks: { availableUsdAccountId: 1, annualReserveUsdAccountId: 2 }, restart: { version: 1, date: "2026-11-20", transactionId: 100,
+      balances: [{ accountId: 1, currency: "USD", type: "checking", balance: 1252.13 },
+        { accountId: 2, currency: "USD", type: "savings", balance: 551.99 },
         { accountId: 32, currency: "USD", type: "credit", balance: 1658.16 }], coveredEntryIds: [] } };
-  const transactions = [{ id: 201, date: "2026-11-21", kind: "expense", amount: 10, currency: "USD", accountId: 1,
+  const purchases = [{ id: 201, date: "2026-11-21", kind: "expense", amount: 10, currency: "USD", accountId: 1,
     merchant: "Unrelated checking purchase", provider: "plaid" },
-  { id: 202, date: "2026-11-28", kind: "expense", amount: 1075.39, currency: "USD", accountId: 32,
-    merchant: "Korean Air", provider: "plaid" }];
-  const props = fixture("plans", 0, { salary: {}, bills: [], allocations: [], plans: [plan] }, {
-    month: "2026-12", balanceAsOf: today,
-    accounts: [{ id: 1, name: "Checking", type: "checking", currency: "USD", nativeCurrentBalance: 1990, isLinked: true }, card] });
+  { id: 202, date: "2026-11-28", kind: "expense", amount: 1075.39, currency: "USD", accountId: 32, merchant: "Korean Air", provider: "plaid" }];
+  const annualFee = { id: 99, date: "2026-11-01", kind: "expense", amount: 395, currency: "USD", accountId: 32,
+    merchant: "CAPITAL ONE MEMBER FEE", category: "Bank Fees", provider: "plaid" };
+  const props = fixture("plans", 0, { salary: {}, allocations: [], plans: [plan], bills: [{ id: "annual-venture", name: "Venture X",
+    cadence: "annual", amount: 395, savedAmount: 395, currency: "USD", dueDay: 1, dueMonths: [11], accountId: 32,
+    sourceAccountId: 1, reserveAccountId: 2 }] }, { month: "2026-12", balanceAsOf: today, accounts: [checking, reserve, card],
+    bankPaymentEvidenceComplete: true, bankPaymentTransactions: [annualFee, ...purchases], transactions: purchases });
   props.today = today;
   const range = livePlanner.getLivePlannerComputationRange(props.initialPlannerRange, today);
-  props.initialPlanActivity = { configured: true, from: range.startDate, to: range.endDate, transactions,
-    balanceTransactions: transactions, balanceHistoryFrom: plan.restart.date, balanceHistoryThrough: today, balanceHistoryComplete: true };
+  props.initialPlanActivity = { configured: true, from: range.startDate, to: range.endDate, transactions: purchases,
+    creditCardPaymentTransactions: [annualFee, ...purchases], balanceTransactions: purchases,
+    balanceHistoryFrom: plan.restart.date, balanceHistoryThrough: today, balanceHistoryComplete: true };
   const before = structuredClone(props);
-  const rows = table(props).rows;
-  const balance = (row) => row.accountBalanceSnapshot.find((item) => item.accountId === 32).balance;
-  assert.equal(balance(rows.find((row) => row.transactionId === 201)), 1658.16, "the statement cannot disappear on an unrelated historical row");
-  assert.equal(balance(rows.find((row) => row.transactionId === 202)), 2733.55);
+  let rows = table(props).rows;
+  const pending = rows.filter((row) => row.bankPaymentInTransit);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].amount, 1658.16);
+  assert.equal(pending[0].cardPaymentPostedDate, "2026-12-05");
+  const balances = new Map(pending[0].accountBalanceSnapshot.map((item) => [item.accountId, item.balance]));
+  assert.equal(balances.get(1), 474.74, "the full outstanding withdrawal is committed once from checking");
+  assert.equal(balances.get(2), 581.06, "no unsupported reserve withdrawal is invented");
+  assert.equal(balances.get(32), 1075.39, "the already-credited card cannot receive the payment twice");
+  assert.equal(rows.find((row) => row.transactionId === 201).accountBalanceSnapshot.find((item) => item.accountId === 32).balance, 1658.16);
   const issued = rows.find((row) => row.source === "creditCardDue" && row.creditAccountId === 32 && !row.estimated);
-  assert.equal(issued.date, "2026-12-11");
-  assert.equal(issued.amount, 1658.16);
-  assert.equal(balance(issued), 1075.39, "the issued payment leaves the next statement's charges owed");
-  const next = rows.find((row) => row.source === "creditCardDue" && row.creditAccountId === 32 && row.estimated);
-  assert.equal(next.amount, 1075.39);
-  assert.equal(balance(next), 0);
-  assert.equal(card.bankReportedBalance, 1075.39);
-  assert.equal(card.nativeCurrentBalance, 2733.55);
+  assert.equal(issued.amount, 0);
+  assert.equal(issued.paidAmount, 1658.16);
+  assert.equal(rows.find((row) => row.source === "creditCardDue" && row.creditAccountId === 32 && row.estimated).amount, 1075.39);
+  const cardPanel = findElement(workspaceHarness({ ...props, initialTab: "accounts" })(), (node) => node.type?.name === "BankAccountsPanel");
+  assert.equal(cardPanel.props.pendingBankPayments.length, 1);
   assert.deepEqual(props, before);
+
+  const postedDebit = { id: 303, date: today, kind: "expense", amount: 1658.16, currency: "USD", accountId: 1,
+    merchant: "CAPITAL ONE MOBILE PYMT 3295", category: "Loan Payments", provider: "plaid" };
+  const settled = structuredClone(props);
+  settled.initialActivity.accounts[0].nativeCurrentBalance = 474.74;
+  settled.initialActivity.bankPaymentTransactions.push(postedDebit);
+  settled.initialActivity.transactions.push(postedDebit);
+  settled.initialPlanActivity.transactions.push(postedDebit);
+  settled.initialPlanActivity.creditCardPaymentTransactions.push(postedDebit);
+  settled.initialPlanActivity.balanceTransactions.push(postedDebit);
+  rows = table(settled).rows;
+  assert.equal(rows.filter((row) => row.bankPaymentInTransit).length, 0, "the imported cash debit replaces the pending commitment");
+  assert.equal(settled.initialActivity.accounts[1].nativeCurrentBalance, 581.06);
 });
 
 test("workspace live projections follow refreshed accounts despite legacy captured openings", () => {

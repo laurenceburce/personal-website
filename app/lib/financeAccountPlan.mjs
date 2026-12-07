@@ -497,6 +497,12 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
             `${row.description}: assign payment and reserve accounts to track its complete cash movement.`,
           );
       }
+    } else if (row.bankPaymentInTransit) {
+      // The card's reported balance already contains the receiving credit.
+      // Reserve only the funding withdrawal; no reserve or second card credit
+      // can be inferred from the old statement's planned funding breakdown.
+      const pendingFunding = movement(row.fromAccountId, -row.amount, currency, "paymentFundingPending", row.description);
+      if (pendingFunding) movements.push(pendingFunding);
     } else if (row.kind === "transfer") {
       movements = transfer(
         row.fromAccountId,

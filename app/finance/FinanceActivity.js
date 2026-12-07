@@ -1353,6 +1353,7 @@ export function BankAccountsPanel({
   document = {},
   today = localDate(),
   accountAllocations = [],
+  pendingBankPayments = [],
   rate,
   currency = "USD",
   busy = false,
@@ -2021,10 +2022,10 @@ export function BankAccountsPanel({
                               ? "Overdrawn balance"
                               : plannerBalance ? "Live planner balance" : "Current balance";
                         const supported = ["USD", "PHP"].includes(account.currency);
-                        const reconciliation = account.balanceReconciliation;
-                        const confirmedStatementAdjustment = account.type === "credit" && account.isLinked &&
-                          Number.isFinite(reconciliation?.adjustmentAmount) && reconciliation.adjustmentAmount > 0 &&
-                          Number.isFinite(reconciliation.bankReportedBalance);
+                        const pendingCardPayments = account.isLinked ? pendingBankPayments.filter((payment) =>
+                          payment.bankPaymentInTransit && payment.fundingDebitPending && payment.currency === account.currency &&
+                          Number.isFinite(payment.amount) && payment.amount > 0 &&
+                          [payment.fromAccountId, payment.toAccountId || payment.creditAccountId].some((id) => Number(id) === Number(account.id))) : [];
                         return (
                           <article className={`fa-account-card ${account.type === "credit" ? "fa-credit-account" : ""}`} data-account-id={account.id} key={account.id}>
                             <div className="fa-account-heading">
@@ -2094,12 +2095,19 @@ export function BankAccountsPanel({
                                   </small>
                                 )}
                             </div>
-                            {confirmedStatementAdjustment && <p className="fa-provider-setup">
-                              Includes {money(reconciliation.adjustmentAmount, account.currency)} confirmed unpaid statement.
-                              {" "}Bank feed reports {money(reconciliation.bankReportedBalance, account.currency)} before this correction.
-                            </p>}
+                            {pendingCardPayments.map((payment) => {
+                              const receiving = Number(payment.toAccountId || payment.creditAccountId) === Number(account.id);
+                              const other = activity.accounts.find((item) => Number(item.id) === Number(receiving ? payment.fromAccountId : payment.toAccountId || payment.creditAccountId));
+                              return <p className="fa-provider-setup" key={payment.id}>
+                                {receiving ? <>Payment of {money(payment.amount, payment.currency)} posted{payment.cardPaymentPostedDate ? <> on {formatDate(payment.cardPaymentPostedDate)}</> : null}.
+                                  {" "}Withdrawal from {other?.name || "the funding account"} has not posted yet.</>
+                                  : <>Payment to {other?.name || "the card"} posted{payment.cardPaymentPostedDate ? <> on {formatDate(payment.cardPaymentPostedDate)}</> : null}.
+                                    {" "}Its withdrawal has not posted yet. {money(payment.amount, payment.currency)} remains committed in the planner.</>}
+                                {" "}The bank-reported balance above is unchanged.
+                              </p>;
+                            })}
                             {account.awaitingBankSync && <p className="fa-provider-setup">
-                              {!confirmedStatementAdjustment && "Bank balance shown. "}Recorded planner transactions are awaiting a bank match.
+                              Bank balance shown. Recorded planner transactions are awaiting a bank match.
                             </p>}
                             {account.type === "credit" && (
                               <>

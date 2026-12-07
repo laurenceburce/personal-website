@@ -14,6 +14,8 @@ import {
   getAnnualReserveOpening,
   getCreditCardObligations,
   getCreditCardPaymentDate,
+  getBankPaymentFundingRows,
+  getProviderCardPaymentHistory,
   getPlanOpening,
   getSummary as summarize,
   localDate,
@@ -24,6 +26,143 @@ import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
 
 const getSummary = (document, rate, asOf = "2026-11-02") =>
   summarize(document, rate, asOf);
+
+function receivedCardPaymentFixture() {
+  const today = "2026-12-07";
+  const accounts = [{ id: 1, name: "US Bank Checking", mask: "5483", type: "checking", currency: "USD", nativeCurrentBalance: 2132.90, isLinked: true },
+    { id: 2, name: "Annual savings", type: "savings", currency: "USD", nativeCurrentBalance: 581.06, isLinked: true },
+    { id: 32, name: "Venture X", mask: "3295", institutionName: "Capital One", type: "credit", currency: "USD",
+      nativeCurrentBalance: 1075.39, isLinked: true, creditCardDueStatus: "current", creditCardAutopayEnabled: true,
+      creditCardAutopayDaysBeforeDue: 7, creditCardDue: { statementBalance: 1658.16, minimumPayment: 0,
+        lastStatementDate: "2026-11-23", dueDate: "2026-12-18", lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 } }];
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-20", endDate: "2027-01-31",
+    includeIncome: false, includeTransactions: true, includeAllocations: false, includeAnnualReserve: false,
+    accountLinks: { availableUsdAccountId: 1, annualReserveUsdAccountId: 2 }, entries: [] };
+  const transactions = [{ id: 32013, date: "2026-11-28", kind: "expense", amount: 1075.39,
+    accountId: 32, currency: "USD", provider: "plaid", merchant: "Korean Air" }];
+  return { today, accounts, plan, transactions };
+}
+
+test("a provider-confirmed receiving payment reserves only its still-unposted funding withdrawal", () => {
+  const { today, accounts, plan, transactions } = receivedCardPaymentFixture();
+  const document = { salary: {}, allocations: [], bills: [{ id: "annual", name: "Venture X", cadence: "annual", amount: 395,
+    savedAmount: 395, currency: "USD", dueDay: 1, dueMonths: [11], accountId: 32, reserveAccountId: 2 }] };
+  const before = structuredClone({ today, accounts, plan, transactions, document });
+  const pending = getBankPaymentFundingRows(plan, accounts, transactions, { today });
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].cardPaymentPostedDate, "2026-12-05");
+  assert.equal(pending[0].date, today);
+  assert.equal(pending[0].amount, 1658.16);
+  assert.equal(pending[0].fundingDebitPending, true);
+  const rows = buildPlanRows(plan, document, 63, { today, accounts, transactions, creditCardPaymentTransactions: transactions });
+  const merged = [...rows, ...pending].sort((first, second) => first.date.localeCompare(second.date));
+  const projected = buildAccountPlan(plan, document, 63, { today, accounts, rows: merged }).rows;
+  const transfer = projected.find((row) => row.bankPaymentInTransit);
+  assert.deepEqual(transfer.accountMovements.map((move) => [move.accountId, move.amount]), [[1, -1658.16]]);
+  assert.equal(transfer.accountBalances[1], 474.74);
+  assert.equal(transfer.accountBalances[2], 581.06, "a historical reserve plan cannot invent another bank withdrawal");
+  assert.equal(transfer.accountBalances[32], 1075.39, "the receiving credit is already reflected in the card balance");
+  const issued = projected.find((row) => row.source === "creditCardDue" && row.dueDate === "2026-12-18");
+  assert.equal(issued.amount, 0);
+  assert.equal(issued.paidAmount, 1658.16);
+  const next = projected.find((row) => row.source === "creditCardDue" && row.estimated);
+  assert.equal(next.amount, 1075.39);
+  assert.equal(next.accountBalances[32], 0);
+  assert.deepEqual({ today, accounts, plan, transactions, document }, before);
+});
+
+test("receiving and funding bank imports replace provider payment evidence without a duplicate commitment", () => {
+  const { today, accounts, plan, transactions } = receivedCardPaymentFixture();
+  const credit = { id: 40001, date: "2026-12-05", kind: "income", amount: 1658.16, accountId: 32, currency: "USD",
+    merchant: "Payment received", category: "Transfer In", provider: "plaid" };
+  assert.equal(getProviderCardPaymentHistory(accounts, transactions, { today }).length, 1);
+  assert.deepEqual(getProviderCardPaymentHistory(accounts, [...transactions, credit], { today }), []);
+  assert.equal(getBankPaymentFundingRows(plan, accounts, [...transactions, credit], { today }).length, 1,
+    "receiving the card's transaction row does not prove its funding debit");
+  const debit = { id: 40002, date: today, kind: "expense", amount: 1658.16, accountId: 1, currency: "USD",
+    merchant: "CAPITAL ONE CRCARDPMT", category: "Transfer Out", provider: "plaid" };
+  assert.deepEqual(getBankPaymentFundingRows(plan, accounts, [...transactions, debit], { today }), []);
+  assert.deepEqual(getBankPaymentFundingRows(plan, accounts, [...transactions, credit, debit, { ...debit }], { today }), []);
+  for (const patch of [{ pending: true }, { awaitingBankSync: true }, { accountId: 2 }, { currency: "PHP" },
+    { merchant: "Unrelated transfer" }, { provider: "" }, { amount: 1658 }, { date: "2026-11-27" }]) {
+    assert.equal(getBankPaymentFundingRows(plan, accounts, [...transactions, { ...debit, ...patch }], { today }).length, 1, JSON.stringify(patch));
+  }
+  assert.equal(getBankPaymentFundingRows(plan, accounts, [...transactions, debit, { ...debit, id: 40003 }], { today }).length, 1,
+    "ambiguous funding evidence cannot silently clear a commitment");
+});
+
+test("bank-payment funding projections require known native funding and avoid an existing explicit transfer", () => {
+  const { today, accounts, plan, transactions } = receivedCardPaymentFixture();
+  for (const chosen of [{ ...plan, accountLinks: {} }, { ...plan, accountLinks: { availableUsdAccountId: 32 } }])
+    assert.deepEqual(getBankPaymentFundingRows(chosen, accounts, transactions, { today }), []);
+  const existing = { ...plan, entries: [{ id: "pay", date: "2026-12-05", kind: "transfer", amount: 1658.16,
+    currency: "USD", fromAccountId: 1, toAccountId: 32 }] };
+  assert.deepEqual(getBankPaymentFundingRows(existing, accounts, transactions, { today }), []);
+  const captured = { ...plan, restart: { date: "2026-12-05", transactionId: 100, balances: [] } };
+  assert.deepEqual(getBankPaymentFundingRows(captured, accounts, transactions, { today }), [],
+    "payments already covered by the captured bank opening cannot reserve cash again");
+});
+
+test("retained provider payment observations survive new statement cycles and last-payment replacement", () => {
+  const { accounts, plan, transactions } = receivedCardPaymentFixture();
+  const today = "2027-01-07";
+  const observed = accounts.map((account) => account.id === 32 ? { ...account,
+    providerCardPayments: [{ date: "2026-12-05", amount: 1658.16, source: "plaidLiabilities" },
+      { date: "2027-01-05", amount: 1075.39, source: "plaidLiabilities" },
+      { date: "2026-12-05", amount: 1658.16, source: "plaidLiabilities" }],
+    creditCardDue: { statementBalance: 1075.39, minimumPayment: 0, lastStatementDate: "2026-12-23", dueDate: "2027-01-18",
+      lastPaymentDate: "2027-01-05", lastPaymentAmount: 1075.39 } } : account);
+  const chosen = { ...plan, restart: { date: "2026-11-20", transactionId: 100, balances: [] } };
+  const history = getProviderCardPaymentHistory(observed, transactions, { today });
+  assert.deepEqual(history.map((row) => [row.date, row.amount]), [["2026-12-05", 1658.16], ["2027-01-05", 1075.39]]);
+  assert.ok(history.every((row) => row.creditCardPaymentDueDate == null), "old provider evidence cannot be reassigned to a new issued cycle");
+  const funding = getBankPaymentFundingRows(chosen, observed, transactions, { today });
+  assert.deepEqual(funding.map((row) => row.cardPaymentPostedDate), ["2026-12-05", "2027-01-05"]);
+  const obligations = getCreditCardObligations(observed, { today, transactions: history });
+  const issued = obligations.find((row) => !row.estimated);
+  assert.equal(issued.paidAmount, 1075.39, "the Dec 5 credit does not count toward the new Jan statement");
+  const debit = { id: 50001, accountId: 1, date: "2026-12-08", kind: "expense", currency: "USD", amount: 1658.16,
+    provider: "plaid", merchant: "CAPITAL ONE PAYMENT", category: "Transfer Out" };
+  assert.deepEqual(getBankPaymentFundingRows(chosen, observed, [...transactions, debit], { today })
+    .map((row) => row.cardPaymentPostedDate), ["2027-01-05"], "a late imported cash debit retires only its corresponding commitment");
+  const importedCredit = { ...debit, id: 50002, accountId: 32, kind: "income", date: "2026-12-05" };
+  assert.deepEqual(getProviderCardPaymentHistory(observed, [...transactions, importedCredit], { today }).map((row) => row.date), ["2027-01-05"]);
+});
+
+test("one imported receiving credit or cash debit can settle only one equal provider payment observation", () => {
+  const { today, accounts, plan, transactions } = receivedCardPaymentFixture();
+  const repeated = accounts.map((account) => account.id === 32 ? { ...account,
+    providerCardPayments: [{ date: "2026-12-04", amount: 1658.16, source: "plaidLiabilities" },
+      { date: "2026-12-05", amount: 1658.16, source: "plaidLiabilities" }] } : account);
+  const credit = { id: 51001, accountId: 32, date: "2026-12-05", kind: "income", currency: "USD", amount: 1658.16,
+    provider: "plaid", merchant: "Payment received" };
+  const debit = { ...credit, id: 51002, accountId: 1, date: today, kind: "expense", merchant: "CAPITAL ONE PAYMENT" };
+  const virtual = getProviderCardPaymentHistory(repeated, [...transactions, credit], { today });
+  assert.equal(virtual.length, 1, "one imported receiving credit cannot erase two distinct provider observations");
+  assert.equal(virtual[0].date, "2026-12-05");
+  const pending = getBankPaymentFundingRows(plan, repeated, [...transactions, debit], { today });
+  assert.equal(pending.length, 1, "one funding debit cannot clear both equal payments");
+  assert.equal(pending[0].cardPaymentPostedDate, "2026-12-05");
+  assert.deepEqual(getProviderCardPaymentHistory(repeated, [...transactions, credit, { ...credit, id: 51003, date: "2026-12-06" }], { today }), []);
+});
+
+test("a generic issuer ACH identifies a unique matching payment intent across cards without reusing ambiguous evidence", () => {
+  const { today, accounts, plan, transactions } = receivedCardPaymentFixture();
+  const quicksilver = { ...accounts.find((account) => account.id === 32), id: 33, name: "Quicksilver", mask: "4321",
+    creditCardDue: { statementBalance: 0, lastStatementDate: "2026-11-23", dueDate: "2026-12-18", lastPaymentDate: null, lastPaymentAmount: null } };
+  const debit = { id: 52001, accountId: 1, date: today, kind: "expense", currency: "USD", amount: 1658.16,
+    provider: "plaid", merchant: "CAPITAL ONE MOBILE PYMT" };
+  assert.deepEqual(getBankPaymentFundingRows(plan, [...accounts, quicksilver], [...transactions, debit], { today }), [],
+    "a second card from the same issuer cannot block a uniquely matching payment amount and date");
+  const otherPayment = { ...quicksilver, providerCardPayments: [{ date: "2026-12-05", amount: 50, source: "plaidLiabilities" }] };
+  assert.deepEqual(getBankPaymentFundingRows(plan, [...accounts, otherPayment], [...transactions, debit], { today })
+    .map((row) => [row.toAccountId, row.amount]), [[33, 50]], "different payment amounts distinguish the issuer's cards");
+  const ambiguous = { ...quicksilver, providerCardPayments: [{ date: "2026-12-05", amount: 1658.16, source: "plaidLiabilities" }] };
+  assert.deepEqual(getBankPaymentFundingRows(plan, [...accounts, ambiguous], [...transactions, debit], { today })
+    .map((row) => row.toAccountId), [32, 33], "one generic debit cannot be assigned to either of two equal issuer payments");
+  assert.deepEqual(getBankPaymentFundingRows(plan, [...accounts, ambiguous], [...transactions, { ...debit, merchant: "CAPITAL ONE MOBILE PYMT 3295" }], { today })
+    .map((row) => row.toAccountId), [33], "a card's last four digits establish ownership of an otherwise ambiguous debit");
+});
 
 test("a statement correction remains ledger activity without paying a card statement or matching forecasts", () => {
   const date = "2026-12-06";

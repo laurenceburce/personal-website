@@ -2,123 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   financeActivityWindow,
-  financeCreditCardReconciliationSql,
   financeProviderStatus,
   mapFinanceActivityAccount,
   mergeFinanceCreditCardDue,
-  normalizeFinanceCreditCardBalanceReconciliation,
+  normalizeFinanceCreditCardDue,
+  normalizeFinanceProviderCardPayments,
   validateFinanceTransactionInput,
 } from "../app/lib/financeActivity.mjs";
-import { buildPlanRows } from "../app/lib/financePlanner.mjs";
-import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
-
-function confirmedBankCard(changes = {}) {
-  return { id: 32, name: "Venture X", account_type: "credit", currency: "USD", opening_balance: 0,
-    current_balance: 1075.39, external_provider: "plaid", external_account_id: "venture", connection_id: 4,
-    credit_card_due_status: "current", credit_card_autopay_enabled: 1, credit_card_autopay_days_before_due: 7,
-    credit_card_due_json: JSON.stringify({ statementBalance: 1658.16, minimumPayment: 25,
-      lastStatementDate: "2026-11-23", dueDate: "2026-12-18" }),
-    credit_card_balance_reconciliation_json: JSON.stringify({ version: 1, operationId: "venture-confirmed-v1",
-      statementDate: "2026-11-23", dueDate: "2026-12-18", statementBalance: 1658.16, confirmedAt: "2026-12-06" }),
-    credit_card_reconciliation_movement: 1075.39, credit_card_reconciliation_payment_matched: 0,
-    credit_card_reconciliation_as_of: "2026-12-06", ...changes };
-}
-
-test("a confirmed unpaid statement supplements an incomplete bank debt balance without changing the raw amount", () => {
-  const row = confirmedBankCard();
-  const before = structuredClone(row);
-  const card = mapFinanceActivityAccount(row);
-  assert.equal(card.nativeCurrentBalance, 2733.55);
-  assert.equal(card.bankReportedBalance, 1075.39);
-  assert.equal(card.balanceReconciliation.statementBalance, 1658.16);
-  assert.equal(card.balanceReconciliation.adjustmentAmount, 1658.16);
-  assert.equal(card.balanceReconciliation.postStatementMovement, 1075.39);
-  assert.equal(card.creditCardDue.statementBalance, 1658.16);
-  assert.deepEqual(row, before, "mapping never rewrites a bank balance or records a transaction");
-});
-
-test("confirmed statement debt follows partial, full and excess provider credits and provider catch-up once", () => {
-  for (const [movement, raw, expected, adjustment] of [
-    [575.39, 1075.39, 2233.55, 1158.16],
-    [-582.77, 1075.39, 1075.39, 0],
-    [-924.61, 733.55, 733.55, 0],
-    [1075.39, 2733.55, 2733.55, 0],
-    [-582.77, -100, 1075.39, 1175.39],
-    [-1758.16, -100, -100, 0],
-  ]) {
-    const card = mapFinanceActivityAccount(confirmedBankCard({ current_balance: raw, credit_card_reconciliation_movement: movement }));
-    assert.equal(card.nativeCurrentBalance, expected, `movement=${movement}, raw=${raw}`);
-    assert.equal(card.bankReportedBalance, raw);
-    assert.equal(card.balanceReconciliation.adjustmentAmount, adjustment);
-  }
-});
-
-test("cached post-close payment evidence and its posted replacement reduce confirmed debt only once", () => {
-  const base = confirmedBankCard();
-  const due = { ...JSON.parse(base.credit_card_due_json), lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 };
-  const cached = mapFinanceActivityAccount({ ...base, credit_card_due_json: JSON.stringify(due) });
-  assert.equal(cached.nativeCurrentBalance, 1075.39);
-  assert.equal(cached.balanceReconciliation.unmatchedPaymentAmount, 1658.16);
-  const posted = mapFinanceActivityAccount({ ...base, credit_card_due_json: JSON.stringify(due),
-    credit_card_reconciliation_movement: -582.77, credit_card_reconciliation_payment_matched: 1 });
-  assert.equal(posted.nativeCurrentBalance, 1075.39);
-  assert.equal(posted.balanceReconciliation.unmatchedPaymentAmount, 0);
-  const partial = mapFinanceActivityAccount({ ...base, credit_card_due_json: JSON.stringify({ ...due, lastPaymentAmount: 500 }) });
-  assert.equal(partial.nativeCurrentBalance, 2233.55);
-  const future = mapFinanceActivityAccount({ ...base, credit_card_due_json: JSON.stringify({ ...due, lastPaymentDate: "2026-12-07" }) });
-  assert.equal(future.nativeCurrentBalance, 2733.55, "future payment metadata is not posted evidence");
-});
-
-test("only a valid explicit confirmation for the current statement cycle can supplement a linked credit account", () => {
-  const base = confirmedBankCard();
-  const metadata = JSON.parse(base.credit_card_balance_reconciliation_json);
-  for (const changes of [
-    { credit_card_balance_reconciliation_json: null }, { credit_card_balance_reconciliation_json: "bad JSON" },
-    { credit_card_balance_reconciliation_json: JSON.stringify({ ...metadata, version: 2 }) },
-    { credit_card_balance_reconciliation_json: JSON.stringify({ ...metadata, statementBalance: 100 }) },
-    { credit_card_balance_reconciliation_json: JSON.stringify({ ...metadata, confirmedAt: "2026-12-07" }) },
-    { credit_card_reconciliation_movement: null }, { credit_card_reconciliation_as_of: null },
-    { credit_card_due_json: JSON.stringify({ statementBalance: 1075.39, lastStatementDate: "2026-12-23", dueDate: "2027-01-18" }) },
-    { credit_card_due_json: JSON.stringify({ ...JSON.parse(base.credit_card_due_json), dueDate: "2026-12-19" }) },
-    { account_type: "checking" },
-  ]) {
-    const card = mapFinanceActivityAccount({ ...base, ...changes });
-    assert.equal(card.nativeCurrentBalance, 1075.39, JSON.stringify(changes));
-    assert.equal(card.balanceReconciliation, undefined);
-  }
-  const manual = mapFinanceActivityAccount({ ...base, external_provider: null, external_account_id: null, connection_id: null,
-    opening_balance: 800, native_movement: -100 });
-  assert.equal(manual.nativeCurrentBalance, 900);
-  assert.equal(manual.balanceReconciliation, undefined);
-  assert.equal(normalizeFinanceCreditCardBalanceReconciliation({ ...metadata, statementDate: "2026-11-31" }), null);
-});
-
-test("statement evidence SQL excludes unsettled, removed, duplicate and planner-only activity", () => {
-  const sql = financeCreditCardReconciliationSql("a", "2026-12-06");
-  for (const guard of ["t.pending = 0", "t.duplicate_of_id IS NULL", "t.is_provider_removed = 0",
-    "t.external_provider <> ''", "t.external_transaction_id <> ''", "COALESCE(t.plan_provisional, 0) = 0",
-    "COALESCE(t.plan_generated, 0) = 0", "t.transaction_date >", "t.transaction_date <= '2026-12-06'", "t.kind = 'income'"])
-    assert.ok(sql.includes(guard), guard);
-  assert.throws(() => financeCreditCardReconciliationSql("a; DROP TABLE accounts", "2026-12-06"));
-  assert.throws(() => financeCreditCardReconciliationSql("a", "2026-02-30"));
-});
-
-test("the confirmed Venture X statement and next-cycle charges project separate payments without losing issued debt", () => {
-  const today = "2026-12-06";
-  const accounts = [{ id: 1, name: "Checking", type: "checking", currency: "USD", nativeCurrentBalance: 5000 },
-    mapFinanceActivityAccount(confirmedBankCard())];
-  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: today, endDate: "2027-01-31",
-    includeIncome: false, includeTransactions: true, includeAllocations: false, includeAnnualReserve: false,
-    entries: [], accountLinks: { availableUsdAccountId: 1 } };
-  const document = { salary: {}, bills: [], allocations: [] };
-  const transactions = [{ id: 32013, date: "2026-11-28", amount: 1075.39, currency: "USD", accountId: 32,
-    merchant: "Korean Air", kind: "expense", provider: "plaid" }];
-  const rows = buildPlanRows(plan, document, 63, { accounts, transactions, creditCardPaymentTransactions: transactions, today });
-  const projected = buildAccountPlan(plan, document, 63, { accounts, rows, today }).rows;
-  assert.deepEqual(projected.filter((row) => row.source === "creditCardDue").map((row) =>
-    [row.date, row.amount, row.accountBalances[32]]), [["2026-12-11", 1658.16, 1075.39], ["2027-01-11", 1075.39, 0]]);
-  assert.equal(accounts[1].nativeCurrentBalance, 2733.55);
-});
 
 const transaction = (overrides = {}) => ({
   date: "2026-11-02",
@@ -329,10 +219,15 @@ test("partial provider records preserve a coherent same-cycle statement as stale
   const before = structuredClone({ cached, incoming });
   const result = mergeFinanceCreditCardDue(cached, incoming);
   assert.equal(result.status, "stale");
-  assert.deepEqual(result.due, { ...cached, lastPaymentDate: incoming.lastPaymentDate, lastPaymentAmount: 50 });
+  assert.deepEqual(normalizeFinanceCreditCardDue(result.due), { ...cached, lastPaymentDate: incoming.lastPaymentDate, lastPaymentAmount: 50 });
+  assert.deepEqual(result.due.providerPaymentHistory, [
+    { date: "2026-11-01", amount: 100, source: "plaidLiabilities" },
+    { date: "2026-11-10", amount: 50, source: "plaidLiabilities" },
+  ]);
   const absent = mergeFinanceCreditCardDue(cached, { syncedAt: incoming.syncedAt });
   assert.equal(absent.status, "stale");
-  assert.deepEqual(absent.due, cached, "an unidentified empty provider record cannot erase the last known cycle");
+  assert.deepEqual(normalizeFinanceCreditCardDue(absent.due), cached, "an unidentified empty provider record cannot erase the last known cycle");
+  assert.deepEqual(absent.due.providerPaymentHistory, [{ date: "2026-11-01", amount: 100, source: "plaidLiabilities" }]);
   const closingOnly = mergeFinanceCreditCardDue(cached, { ...incoming, dueDate: null });
   assert.equal(closingOnly.status, "stale");
   assert.equal(closingOnly.due.dueDate, cached.dueDate, "a matching closing date can identify the same cached cycle");
@@ -378,6 +273,68 @@ test("a partially reported last payment cannot combine its new date or amount wi
   assert.equal(fresh.status, "current");
   assert.equal(fresh.due.lastPaymentDate, "2026-11-10");
   assert.equal(fresh.due.lastPaymentAmount, 0);
+});
+
+test("provider payment observations survive statement rotations and replacement of the last-payment fields", () => {
+  const previous = { statementBalance: 1658.16, dueDate: "2026-11-18", lastStatementDate: "2026-10-23",
+    lastPaymentDate: "2026-11-05", lastPaymentAmount: 1658.16,
+    providerPaymentHistory: [{ date: "2026-10-05", amount: 1200, source: "plaidLiabilities" }] };
+  const incoming = { statementBalance: 1075.39, dueDate: "2026-12-18", lastStatementDate: "2026-11-23",
+    minimumPayment: 25, lastPaymentDate: "2026-12-05", lastPaymentAmount: 1075.39 };
+  const before = structuredClone({ previous, incoming });
+  const merged = mergeFinanceCreditCardDue(JSON.stringify(previous), incoming);
+  assert.equal(merged.status, "current");
+  const expected = [
+    { date: "2026-10-05", amount: 1200, source: "plaidLiabilities" },
+    { date: "2026-11-05", amount: 1658.16, source: "plaidLiabilities" },
+    { date: "2026-12-05", amount: 1075.39, source: "plaidLiabilities" },
+  ];
+  assert.deepEqual(merged.due.providerPaymentHistory, expected);
+  assert.deepEqual(normalizeFinanceProviderCardPayments(JSON.stringify(merged.due)), expected);
+  const again = mergeFinanceCreditCardDue(JSON.stringify(merged.due), { ...incoming, lastPaymentDate: "2026-12-06", lastPaymentAmount: null });
+  assert.deepEqual(again.due.providerPaymentHistory, expected, "a partial observation cannot create a guessed payment pair");
+  assert.equal(again.due.lastPaymentDate, "2026-12-05");
+  assert.deepEqual(mergeFinanceCreditCardDue(again.due, incoming).due.providerPaymentHistory, expected,
+    "repeated cached pairs do not duplicate observed payments");
+  assert.deepEqual({ previous, incoming }, before);
+});
+
+test("provider payment history validates provenance, date and amount without altering canonical statement details", () => {
+  const saved = { statementBalance: 500, lastPaymentDate: "2026-11-05", lastPaymentAmount: "100.00",
+    providerPaymentHistory: [
+      { date: "2026-11-05", amount: 100, source: "plaidLiabilities", privateMetadata: "excluded" },
+      { date: "2026-11-05", amount: 50, source: "plaidLiabilities" },
+      { date: "2026-02-30", amount: 100, source: "plaidLiabilities" },
+      { date: "2200-01-01", amount: 100, source: "plaidLiabilities" },
+      { date: "2026-11-06", amount: -100, source: "plaidLiabilities" },
+      { date: "2026-11-06", amount: 0, source: "plaidLiabilities" },
+      { date: "2026-11-06", amount: true, source: "plaidLiabilities" },
+      { date: "2026-11-06", amount: Infinity, source: "plaidLiabilities" },
+      { date: "2026-11-06", amount: 100, source: "manual" },
+    ] };
+  assert.deepEqual(normalizeFinanceProviderCardPayments(saved), [
+    { date: "2026-11-05", amount: 50, source: "plaidLiabilities" },
+    { date: "2026-11-05", amount: 100, source: "plaidLiabilities" },
+  ]);
+  assert.deepEqual(normalizeFinanceCreditCardDue(saved), normalizeFinanceCreditCardDue({ ...saved, providerPaymentHistory: undefined }));
+  for (const value of [null, [], "bad", "null", "[]", 100]) assert.deepEqual(normalizeFinanceProviderCardPayments(value), []);
+});
+
+test("only linked Plaid credit cards expose observed provider payments and their balances stay provider-reported", () => {
+  const row = { id: 32, account_type: "credit", currency: "USD", external_provider: "plaid", external_account_id: "card-32",
+    current_balance: "1075.39", available_balance: "1000.00", opening_balance: 9999, native_movement: 3000,
+    credit_card_due_json: JSON.stringify({ statementBalance: 1658.16, lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 }) };
+  const before = structuredClone(row);
+  const mapped = mapFinanceActivityAccount(row);
+  assert.deepEqual(mapped.providerCardPayments, [{ date: "2026-12-05", amount: 1658.16, source: "plaidLiabilities" }],
+    "a previously cached last-payment pair works before its first durable history merge");
+  assert.equal(mapped.nativeCurrentBalance, 1075.39);
+  assert.equal(mapped.nativeAvailableBalance, 1000);
+  assert.equal("providerPaymentHistory" in mapped.creditCardDue, false);
+  for (const change of [{ external_provider: null, external_account_id: null }, { external_account_id: null },
+    { account_type: "checking" }, { external_provider: "brankas" }])
+    assert.equal("providerCardPayments" in mapFinanceActivityAccount({ ...row, ...change }), false);
+  assert.deepEqual(row, before);
 });
 
 test("manual PHP credit card statements round trip without replacing the tracked balance", () => {

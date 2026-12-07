@@ -62,6 +62,39 @@ test("statement adjustments show a distinct balance label without edit or delete
   assert.doesNotMatch(html, /Edit Statement balance adjustment|Delete Statement balance adjustment/);
 });
 
+test("a received card payment distinguishes its posted credit from the committed bank withdrawal", () => {
+  const payment = row({ id: "bank-payment:32:2026-12-05", date: "2026-12-07", source: "bankPayment", kind: "transfer",
+    bankPaymentInTransit: true, fundingDebitPending: true, cardPaymentPostedDate: "2026-12-05",
+    description: "Venture X · payment received; bank withdrawal pending", currency: "USD", amount: 1658.16, usd: -1658.16,
+    accountId: null, fromAccountId: 1, toAccountId: 32, creditAccountId: 32,
+    completed: true, planGenerated: true, entryId: "coffee", editable: true, isOverride: true,
+    accountMovements: [{ accountId: 1, amount: -1658.16, currency: "USD", kind: "bankPaymentFunding" }],
+    accountBalanceSnapshotKind: "projected", projectedBalanceUsd: 474.74, projectedBalancePhp: 0,
+    accountBalanceSnapshot: [{ accountId: 1, currency: "USD", balance: 474.74 },
+      { accountId: 32, currency: "USD", balance: 1075.39, isDebt: true }],
+  });
+  const paymentAccounts = [{ id: 1, name: "US Bank checking", type: "checking", currency: "USD", nativeCurrentBalance: 2132.90 },
+    { id: 32, name: "Venture X", type: "credit", currency: "USD", nativeCurrentBalance: 1075.39 }];
+  for (const renderTable of [render, renderExpanded]) {
+    const html = renderTable([payment], { accounts: paymentAccounts, today: "2026-12-07",
+      onRecord() {}, onToggleComplete() {}, onEdit() {}, onEditOccurrence() {}, onDelete() {}, onResetOccurrence() {}, onMoveRow() {} });
+    const body = renderedRow(html, payment.id);
+    assert.match(body, /Funding pending/);
+    assert.match(plain(body), /Payment posted to Venture X.*on Dec 5/);
+    assert.match(plain(body), /Withdrawal from US Bank checking.*has not posted yet/);
+    assert.match(plain(body), /\$1,658\.16 remains committed in the planner/);
+    assert.doesNotMatch(body, /fpt-status-done|fpt-status-overdue|>Done<|>Past due<|Record payment|Mark done|>Reopen<|>Edit<|>Delete<|Restore default/);
+    assert.equal(amountCells(body)[0], "-$1,658.16");
+    if (renderTable === renderExpanded) {
+      assert.deepEqual(changeTags(body, 1), ["-1,658.16"]);
+      assert.match(accountCell(body, 1), /Withdrawal pending/);
+      assert.deepEqual(changeTags(body, 32), [], "the already reflected card credit is not shown as another card movement");
+      assert.match(accountCell(body, 32), /Payment posted/);
+      assert.match(plain(accountCell(body, 32)), /\$1,075\.39/);
+    }
+  }
+});
+
 test("a bill matched with a different bank amount shows its estimate and the actual charge", () => {
   for (const pending of [false, true]) {
     const charge = row({ id: "transaction:45", date: "2026-11-17", source: pending ? "bill" : "transaction",

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { filterLivePlannerRows, getLivePlannerAnalytics, getLivePlannerComputationRange, getLivePlannerRange, getLivePlannerOpeningRow, withLivePlannerBalances, withLivePlannerAccountSnapshots } from "../app/lib/financeLivePlanner.mjs";
 import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
 import { orderPlanRows } from "../app/lib/financePlanRowOrder.mjs";
-import { buildPlanRows } from "../app/lib/financePlanner.mjs";
+import { buildPlanRows, getBankPaymentFundingRows } from "../app/lib/financePlanner.mjs";
 import { financePlanPostingSpecs, financePlanTransactionMetadata } from "../app/lib/financePlanPostings.mjs";
 
 const today = "2026-11-18";
@@ -11,6 +11,67 @@ const range = { startDate: today, endDate: "2027-01-01" };
 const account = (id, type, balance, currency = "USD") => ({ id, name: `Account ${id}`, type, currency, nativeCurrentBalance: balance });
 const movement = (accountId, amount, currency = "USD", extra = {}) => ({ accountId, amount, currency, ...extra });
 const flow = (id, date, moves, extra = {}) => ({ id, date, source: "manual", kind: "expense", amount: 10, accountMovements: moves, ...extra });
+
+test("provider payment metadata preserves historical card debt until its confirmed receiving date", () => {
+  const today = "2026-12-07";
+  const accounts = [account(1, "checking", 2132.90), { ...account(32, "credit", 1075.39), isLinked: true,
+    creditCardDue: { lastStatementDate: "2026-11-23", dueDate: "2026-12-18", statementBalance: 1658.16,
+      lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 } }];
+  const history = [{ id: 1, date: "2026-11-21", accountId: 1, kind: "income", amount: 1, currency: "USD" },
+    { id: 2, date: "2026-11-28", accountId: 32, kind: "expense", amount: 1075.39, currency: "USD" },
+    { id: 3, date: "2026-12-04", accountId: 1, kind: "expense", amount: 1, currency: "USD" },
+    { id: 4, date: "2026-12-06", accountId: 1, kind: "expense", amount: 1, currency: "USD" }];
+  const rows = history.map((row) => ({ ...row, id: `transaction:${row.id}`, transactionId: row.id, source: "transaction", completed: true }));
+  const before = structuredClone({ accounts, history, rows });
+  const snapshots = withLivePlannerAccountSnapshots({ accounts, rows, today, historyTransactions: history,
+    historyFrom: "2026-11-20", historyThrough: today, historyComplete: true });
+  assert.deepEqual(snapshots.map((row) => row.accountBalanceSnapshot.find((balance) => balance.accountId === 32).balance),
+    [1658.16, 2733.55, 2733.55, 1075.39]);
+  const actualCredit = { id: 5, date: "2026-12-05", accountId: 32, kind: "income", amount: 1658.16, currency: "USD" };
+  const imported = withLivePlannerAccountSnapshots({ accounts, rows, today, historyTransactions: [...history, actualCredit],
+    historyFrom: "2026-11-20", historyThrough: today, historyComplete: true });
+  assert.deepEqual(imported.map((row) => row.accountBalanceSnapshot), snapshots.map((row) => row.accountBalanceSnapshot),
+    "a real bank credit replaces the virtual history evidence without counting both");
+  assert.deepEqual({ accounts, history, rows }, before);
+});
+
+test("in-transit payment funding reduces projected funds once while current bank and card balances remain reported", () => {
+  const today = "2026-12-07";
+  const accounts = [account(1, "checking", 2132.90), { ...account(32, "credit", 1075.39), isLinked: true,
+    creditCardDue: { lastStatementDate: "2026-11-23", dueDate: "2026-12-18", statementBalance: 1658.16,
+      lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 } }];
+  const plan = { id: "live", startDate: today, endDate: "2027-01-31", balanceMode: "live", accountLinks: { availableUsdAccountId: 1 } };
+  const rows = buildAccountPlan(plan, { salary: {}, bills: [], allocations: [] }, 58, { accounts,
+    rows: getBankPaymentFundingRows(plan, accounts, [], { today }), today }).rows;
+  const analytics = getLivePlannerAnalytics({ accounts, rows, range: { startDate: today, endDate: "2027-01-31" }, today });
+  assert.equal(analytics.assets.USD.current, 2132.90);
+  assert.equal(analytics.assets.USD.projected, 474.74);
+  assert.equal(analytics.debt.USD.current, 1075.39);
+  assert.equal(analytics.debt.USD.projected, 1075.39);
+  assert.equal(analytics.cashflow.USD.payments, 1658.16);
+  assert.equal(withLivePlannerBalances({ accounts, rows, today })[0].projectedBalanceUsd, 474.74);
+});
+
+test("retained provider receiving observations keep old historical balances stable after last-payment rotation", () => {
+  const today = "2027-01-07";
+  const accounts = [account(1, "checking", 1000), { ...account(32, "credit", 0), isLinked: true,
+    providerCardPayments: [{ date: "2026-12-05", amount: 1658.16, source: "plaidLiabilities" },
+      { date: "2027-01-05", amount: 1075.39, source: "plaidLiabilities" }],
+    creditCardDue: { statementBalance: 1075.39, lastStatementDate: "2026-12-23", dueDate: "2027-01-18",
+      lastPaymentDate: "2027-01-05", lastPaymentAmount: 1075.39 } }];
+  const history = [
+    { id: 1, date: "2026-11-21", accountId: 1, kind: "income", amount: 1, currency: "USD" },
+    { id: 2, date: "2026-11-28", accountId: 32, kind: "expense", amount: 1075.39, currency: "USD" },
+    { id: 3, date: "2026-12-04", accountId: 1, kind: "expense", amount: 1, currency: "USD" },
+    { id: 4, date: "2026-12-06", accountId: 1, kind: "expense", amount: 1, currency: "USD" },
+    { id: 5, date: "2027-01-06", accountId: 1, kind: "expense", amount: 1, currency: "USD" },
+  ];
+  const rows = history.map((row) => ({ ...row, id: `transaction:${row.id}`, transactionId: row.id, source: "transaction", completed: true }));
+  const snapshots = withLivePlannerAccountSnapshots({ accounts, rows, today, historyTransactions: history,
+    historyFrom: "2026-11-20", historyThrough: today, historyComplete: true });
+  assert.deepEqual(snapshots.map((row) => row.accountBalanceSnapshot.find((balance) => balance.accountId === 32).balance),
+    [1658.16, 2733.55, 2733.55, 1075.39, 0]);
+});
 
 test("statement reconciliation credits retain their dated effect in reconstructed card balances", () => {
   const marker = { operationId: "statement-fix", statementDate: "2026-12-01" };

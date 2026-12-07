@@ -262,11 +262,7 @@ additional schedule and savings-target columns.
   entry too: edits update the same movement, and deleting it or moving it into the
   future removes its current balance effect. Unrelated transaction history is retained.
   Linked-account entries can be **Planned** or **Recorded · already happened**.
-  Connected account balances normally come directly from the bank. An explicitly
-  confirmed unpaid statement missing from a card's reported balance is tracked
-  alongside its newer posted activity, with the raw bank value shown separately.
-  Imported payments reduce that debt once; a new statement cycle ends the confirmation.
-  Recorded planner entries
+  Connected account balances come directly from the bank. Recorded planner entries
   awaiting a bank match do not adjust those reported balances; a unique posted match
   replaces the generated record once. Known recorded entries remain in the dated
   transaction history while awaiting that match. Use **Record payment** or **Record receipt**
@@ -369,6 +365,13 @@ additional schedule and savings-target columns.
   Use **Edit account** on a manual account or card to change its name, type,
   or current native balance. Balance corrections adjust the starting balance and retain transaction history;
   card statement details and automatic payment settings stay separate.
+  A card can report receipt before its funding bank reports the withdrawal.
+  **Funding pending** shows that received payment and commits its outstanding
+  withdrawal once in the Live planner. Both reported bank balances stay intact;
+  the card is not credited again and annual savings are not withdrawn without
+  a corresponding transfer. Matching the posted bank debit clears the pending
+  commitment. Reported payment observations are retained across statement cycles
+  so a delayed transaction feed cannot erase their historical effect.
   Statement reconciliation entries appear as read-only **Balance adjustments**.
   They correct tracked card debt without counting as income, spending, or a card
   payment. Purchases outside the issued statement remain part of current debt.

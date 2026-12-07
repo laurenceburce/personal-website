@@ -3,10 +3,10 @@ import mysql from "mysql2/promise";
 import { financePlanPendingMovementSql, financePlanTransactionMetadata, refreshFinancePlanPostings, synchronizeFinancePlanPostings } from "./financePlanPostings.mjs";
 import {
   financeActivityWindow,
-  financeCreditCardReconciliationSql,
   financeProviderStatus,
   mapFinanceActivityAccount,
   normalizeFinanceCreditCardDue,
+  normalizeFinanceProviderCardPayments,
   mergeFinanceCreditCardDue,
   validateFinanceTransactionInput,
 } from "./financeActivity.mjs";
@@ -275,7 +275,6 @@ export const ensureFinanceSchema = async () => {
           current_balance DECIMAL(13,2) NULL,
           available_balance DECIMAL(13,2) NULL,
           credit_card_due_json LONGTEXT NULL,
-          credit_card_balance_reconciliation_json LONGTEXT NULL,
           credit_card_due_status VARCHAR(16) NOT NULL DEFAULT 'unavailable',
           credit_card_autopay_enabled TINYINT(1) NOT NULL DEFAULT 0,
           credit_card_autopay_days_before_due TINYINT UNSIGNED NOT NULL DEFAULT 7,
@@ -395,7 +394,6 @@ export const ensureFinanceSchema = async () => {
         pool,
         "ALTER TABLE personal_finance_accounts ADD COLUMN credit_card_due_status VARCHAR(16) NOT NULL DEFAULT 'unavailable'",
       );
-      await runMigration(pool, "ALTER TABLE personal_finance_accounts ADD COLUMN credit_card_balance_reconciliation_json LONGTEXT NULL");
       await runMigration(
         pool,
         "ALTER TABLE personal_finance_accounts ADD COLUMN credit_card_autopay_enabled TINYINT(1) NOT NULL DEFAULT 0",
@@ -1142,6 +1140,8 @@ export async function getFinanceActivity({ month } = {}) {
     transactions: [],
     categories: [...FINANCE_DEFAULT_CATEGORIES],
     providers: financeProviderStatus(),
+    bankPaymentTransactions: [],
+    bankPaymentEvidenceComplete: false,
     limitHit: false,
   };
   try {
@@ -1158,7 +1158,6 @@ export async function getFinanceActivity({ month } = {}) {
         database.query(
           `
         SELECT a.*, c.institution_name, c.status AS connection_status,
-          ${financeCreditCardReconciliationSql("a", window.today)},
           ${financePlanPendingMovementSql("a", window.today)} AS plan_pending_movement,
           (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
            FROM personal_finance_transactions t
@@ -1185,6 +1184,7 @@ export async function getFinanceActivity({ month } = {}) {
           [window.historyStart, window.nextMonthStart],
         ),
       ]);
+    const bankPaymentActivity = await getFinanceCreditCardPaymentActivity(database, { from: window.today, to: window.today });
     const accountRows = accountResult[0].filter(
       (row) => !row.is_archived && !row.merged_into_account_id,
     );
@@ -1196,6 +1196,7 @@ export async function getFinanceActivity({ month } = {}) {
       .filter((row) => CURRENCY_SET.has(row.currency));
     const transactions = supportedTransactions.filter((row) => !row.bankPendingRemoved);
     const warnings = [];
+    if (bankPaymentActivity.creditCardPaymentWarning) warnings.push(bankPaymentActivity.creditCardPaymentWarning);
     if (
       accounts.length !== accountRows.length ||
       supportedTransactions.length !== Math.min(transactionRows.length, 5000)
@@ -1218,6 +1219,9 @@ export async function getFinanceActivity({ month } = {}) {
         .filter(Boolean),
       connections: connectionResult[0].map(mapConnection),
       transactions,
+      bankPaymentTransactions: bankPaymentActivity.creditCardPaymentTransactions,
+      bankPaymentEvidenceComplete: !bankPaymentActivity.creditCardPaymentLimitHit && !bankPaymentActivity.creditCardPaymentWarning,
+      bankPaymentEvidenceWarning: bankPaymentActivity.creditCardPaymentWarning,
       limitHit,
       categories: [
         ...new Set([
@@ -1482,6 +1486,8 @@ async function getFinanceCreditCardPaymentActivity(database, range) {
     const today = financeActivityWindow().today;
     for (const card of cards) {
       const due = normalizeFinanceCreditCardDue(card.credit_card_due_json);
+      for (const payment of normalizeFinanceProviderCardPayments(card.credit_card_due_json))
+        starts.push(["1900-01-01", day(payment.date, -7)].sort().at(-1));
       // Earlier payments determine the unbilled portion of today's balance.
       // Charges before the last close can belong to the issued statement, and
       // an unknown close still needs the preceding billing cycle for matching.
@@ -1607,7 +1613,6 @@ export async function getFinanceDashboard({ month } = {}) {
     `),
     pool.query(`
       SELECT a.*, c.institution_name, c.status AS connection_status,
-        ${financeCreditCardReconciliationSql("a", currentDate)},
         ${financePlanPendingMovementSql("a", currentDate)} AS plan_pending_movement,
         (SELECT COALESCE(SUM(CASE WHEN t.kind = 'income' THEN t.amount ELSE -t.amount END), 0)
          FROM personal_finance_transactions t WHERE t.account_id = a.id AND t.currency = a.currency

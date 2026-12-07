@@ -8,6 +8,7 @@ import {
   formatDate,
   getSummary,
   getCreditCardObligations,
+  getBankPaymentFundingRows,
   localDate,
   addDays,
   money,
@@ -762,6 +763,17 @@ export default function FinanceAppClient({
   const recordsDateMatches = !activity.balanceAsOf || planActivity?.balanceHistoryThrough >= today;
   const planRecordsMatch = Boolean(plan && planActivity?.configured && recordsDateMatches &&
     planActivity?.from === projectionPlan.startDate && planActivity?.to === projectionPlan.endDate);
+  const paymentEvidenceComplete = typeof activity.bankPaymentEvidenceComplete === "boolean" ? activity.bankPaymentEvidenceComplete
+    : Boolean(planRecordsMatch && !planActivity.creditCardPaymentLimitHit && !planActivity.creditCardPaymentWarning);
+  const paymentEvidence = useMemo(() => [
+    ...(activity.bankPaymentTransactions || []),
+    ...(activity.transactions || []),
+    ...(planRecordsMatch ? planActivity.creditCardPaymentTransactions || [] : []),
+    ...(planRecordsMatch ? planActivity.transactions || [] : []),
+  ], [activity.bankPaymentTransactions, activity.transactions, planActivity, planRecordsMatch]);
+  const pendingBankPayments = useMemo(() => plan && paymentEvidenceComplete
+    ? getBankPaymentFundingRows({ ...plan, startDate: today, endDate: today }, accounts, paymentEvidence, { today }) : [],
+    [plan, accounts, paymentEvidence, paymentEvidenceComplete, today]);
   const planRows = useMemo(
     () =>
       plan
@@ -780,11 +792,12 @@ export default function FinanceAppClient({
       plan
         ? buildAccountPlan(projectionPlan, document, rate, {
             accounts,
-            rows: planRows,
+            rows: orderPlanRows([...planRows, ...pendingBankPayments.filter((row) =>
+              row.date >= projectionPlan.startDate && row.date <= projectionPlan.endDate)], plan),
             today,
           })
         : null,
-    [projectionPlan, document, rate, accounts, planRows, today],
+    [projectionPlan, document, rate, accounts, planRows, pendingBankPayments, today],
   );
   const futurePlan = useMemo(() => ({ ...projectionPlan, startDate: today,
     endDate: plannerRange.endDate < today ? today : plannerRange.endDate }), [projectionPlan, today, plannerRange.endDate]);
@@ -804,8 +817,10 @@ export default function FinanceAppClient({
     creditCardPaymentTransactions: planRecordsMatch ? planActivity.creditCardPaymentTransactions || [] : [],
     billMatchAssignments,
   }), [futurePlan, document, rate, today, accounts, planActivity, planRecordsMatch, billMatchAssignments]);
-  const futureAccountPlan = useMemo(() => buildAccountPlan(futurePlan, document, rate, { accounts, rows: futurePlanRows, today }),
-    [futurePlan, document, rate, accounts, futurePlanRows, today]);
+  const futureAccountPlan = useMemo(() => buildAccountPlan(futurePlan, document, rate, { accounts,
+    rows: orderPlanRows([...futurePlanRows, ...pendingBankPayments.filter((row) =>
+      row.date >= futurePlan.startDate && row.date <= futurePlan.endDate)], plan), today }),
+    [futurePlan, document, rate, accounts, futurePlanRows, pendingBankPayments, today]);
   const pastPlanRows = (accountPlan?.rows || planRows).filter((row) => row.date < today);
   const pastReceiptIds = new Set(pastPlanRows.filter((row) => row.source !== "creditCardDue").flatMap(rowReceiptIds));
   // A paid bill's boundary evidence may already have its own visible history row.
@@ -1705,6 +1720,7 @@ export default function FinanceAppClient({
               document={document}
               today={today}
               accountAllocations={accountAllocations}
+              pendingBankPayments={pendingBankPayments}
               rate={rate}
               currency={displayCurrency}
               busy={busy}
