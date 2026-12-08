@@ -1,4 +1,5 @@
 import { addDays, getBankPendingBalanceReconciliations, getProviderCardPaymentHistory, localDate, roundMoney } from "./financePlanner.mjs";
+import { reconcileHistoricalBankBalances } from "./financeHistoricalBankBalances.mjs";
 
 const DAY = 86_400_000;
 const CURRENCIES = ["USD", "PHP"];
@@ -148,17 +149,23 @@ const compareRecorded = (first, second) => first.date.localeCompare(second.date)
 export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], today = localDate(),
   historyTransactions = [], historyFrom, historyThrough, historyComplete = false,
   bankPendingTransactions = [],
+  restart,
   includePlannedInRecordedSnapshots = false } = {}) {
   const selected = accounts.filter((account) => active(account) && CURRENCIES.includes(account.currency));
   const byId = new Map(selected.map((account) => [Number(account.id), account]));
   const current = new Map(selected.map((account) => [Number(account.id), nativeMoney(
     Object.hasOwn(account, "nativeCurrentBalance") ? account.nativeCurrentBalance : account.currentBalance,
   )]));
+  const restoredHistory = reconcileHistoricalBankBalances({ accounts: selected,
+    transactions: [...historyTransactions, ...bankPendingTransactions], restart, rows, today,
+    historyFrom, historyThrough, historyComplete });
+  const restoredHistoryAccountIds = new Set(restoredHistory.reconciledAccountIds);
+  const verifiedHistoryAccountIds = new Set(restoredHistory.verifiedAccountIds);
   const uncertainHistoryAccounts = new Set([
     ...getBankPendingBalanceReconciliations(selected, [...historyTransactions, ...bankPendingTransactions], { today }).keys(),
     ...rows.filter((row) => row.bankPendingBalanceReconciled)
       .map((row) => Number(row.bankPendingReconciliation?.accountId)),
-  ].filter((id) => byId.get(id)?.isLinked && !isDebt(byId.get(id))));
+  ].filter((id) => byId.get(id)?.isLinked && !isDebt(byId.get(id)) && !verifiedHistoryAccountIds.has(id)));
   const historicalBalances = (balances) => {
     if (!uncertainHistoryAccounts.size) return balances;
     const known = new Map(balances);
@@ -171,13 +178,15 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
     for (const id of uncertainHistoryAccounts) anchored.set(id, current.get(id));
     return anchored;
   };
-  const snapshot = (balances) => selected.map((account) => ({ accountId: Number(account.id), name: account.name || "Account",
+  const snapshot = (balances, estimated = false) => selected.map((account) => ({ accountId: Number(account.id), name: account.name || "Account",
     mask: account.mask || "", type: account.type || account.account_type, currency: account.currency,
-    balance: balances.get(Number(account.id)) ?? null, isDebt: isDebt(account) }));
+    balance: balances.get(Number(account.id)) ?? null, isDebt: isDebt(account),
+    ...(estimated && restoredHistoryAccountIds.has(Number(account.id)) ? { estimated: true } : {}) }));
   const seen = new Set();
   const pendingOwners = new Set(rows.filter((row) => row.bankPending || row.bankPendingRemoved)
     .flatMap((row) => [row.id, row.completionKey, row.linkedPlanRowId, row.matchedForecast?.id]).filter(Boolean).map(String));
-  const history = [...historyTransactions, ...getProviderCardPaymentHistory(selected, historyTransactions, { today })].flatMap((transaction) => {
+  const history = [...historyTransactions, ...restoredHistory.transactions,
+    ...getProviderCardPaymentHistory(selected, historyTransactions, { today })].flatMap((transaction) => {
     const key = transactionKey(transaction.id);
     if (!key || seen.has(key) || transaction.pending || (transaction.awaitingBankSync &&
         byId.get(Number(transaction.accountId))?.isLinked && pendingOwners.has(String(transaction.planRowId))) || !Number.isFinite(dateTime(transaction.date)) ||
@@ -188,9 +197,15 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   }).sort(compareRecorded);
   const historyById = new Map(history.map((transaction) => [transaction.key, transaction]));
   const prepared = rows.map((row, index) => {
+    const restoredIds = restoredHistory.transactions.filter((transaction) =>
+      transaction.historicalBankRowIds?.length ? String(transaction.historicalBankRowIds[0]) === String(row.id) :
+      [...(row.pendingTransactionIds || []), ...(row.pendingFundingTransactionIds || [])]
+        .some((id) => transactionKey(id) === transactionKey(transaction.id))).map((transaction) => transaction.id);
+    const bankHistoryReflected = restoredIds.length > 0;
     const isRecorded = !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts || ["plan", "transaction"].includes(row.completionSource) ||
       (row.source === "transaction" && row.date <= today && !row.scheduled));
-    const ids = row.bankPending || row.bankPendingRemoved ? [] : [...new Set([row.transactionId, ...(row.matchedTransactionIds || []),
+    const ids = (row.bankPending || row.bankPendingRemoved) && !bankHistoryReflected ? [] : [...new Set([...restoredIds,
+      row.transactionId, ...(row.matchedTransactionIds || []),
       ...(row.recordedTransactions || []).map((transaction) => transaction.transactionId ?? transaction.id),
       ...(row.source === "transaction" ? [row.id] : [])].map(transactionKey).filter(Boolean))];
     const records = ids.map((id) => historyById.get(id));
@@ -198,7 +213,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
     const complete = historyComplete && historyThrough >= today && cutoff &&
       records.length > 0 && records.every((transaction) => transaction && historyFrom <= transaction.date);
     // Statement payment IDs explain the due; their transaction rows own the movements.
-    return { row, index, isRecorded, hasEvidence: ids.length > 0, evidenceOnly: row.source === "creditCardDue",
+    return { row, index, isRecorded, bankHistoryReflected, hasEvidence: ids.length > 0, evidenceOnly: row.source === "creditCardDue",
       complete, cutoff, records };
   });
   const claims = new Map();
@@ -280,15 +295,16 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   const result = (row, balances, kind, note, reconstructed = false) => {
     const uncertain = kind !== "unavailable" && reconstructed && uncertainHistoryAccounts.size > 0;
     const known = uncertain ? historicalBalances(balances) : balances;
-    return { ...row, accountBalanceSnapshot: snapshot(known),
-      accountBalanceSnapshotKind: kind,
+    const estimated = reconstructed && kind !== "unavailable" && restoredHistoryAccountIds.size > 0;
+    return { ...row, accountBalanceSnapshot: snapshot(known, estimated),
+      accountBalanceSnapshotKind: estimated ? "projected" : kind,
       accountBalanceSnapshotNote: uncertain
         ? `${note} Historical balances for ${selected.filter((account) => uncertainHistoryAccounts.has(Number(account.id))).map((account) => account.name || "Account").join(", ")} are unavailable while bank balances and pending transactions reconcile. Current balances remain available in the summary.`
-        : note,
+        : estimated ? `${note} Historical balances include pending withdrawals reconciled to the bank's current balance. Their posting dates are estimated until the bank supplies posted transactions.` : note,
       projectedBalanceUsd: kind === "unavailable" ? null : sumBalances(selected, known, "USD", false),
       projectedBalancePhp: kind === "unavailable" ? null : sumBalances(selected, known, "PHP", false) };
   };
-  return prepared.map(({ row, index, isRecorded, hasEvidence, evidenceOnly, complete, cutoff }) => {
+  return prepared.map(({ row, index, isRecorded, bankHistoryReflected, hasEvidence, evidenceOnly, complete, cutoff }) => {
     if ((row.date >= today || row.bankPending) && !row.bankPendingRemoved && !row.completed && !row.pending && !(row.source === "transaction" && row.date <= today))
       for (const move of projectedAccountMoves(row, byId, today).moves) {
         const account = byId.get(Number(move.accountId));
@@ -299,8 +315,14 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
           hasProjectedActivity = true;
         }
       }
-    if (row.bankPending) return result(row, withProjections(current), "projected",
-      "Pending at the bank. Estimated balance includes this outstanding transaction once; the reported bank balance is unchanged.");
+    if (bankHistoryReflected && complete && row.date <= today) return result(row,
+      withProjections(historical.get(index) || displayBases.get(index)), "projected",
+      "Running balance after this withdrawal, which is already reflected in the bank balance; it is counted once.", true);
+    if (row.bankPending) {
+      const dated = row.date < today && historyComplete && historyFrom <= row.date && historyThrough >= today;
+      return result(row, withProjections(dated ? displayBases.get(index) : current), "projected",
+        "Pending at the bank. Estimated balance includes this outstanding transaction once; the reported bank balance is unchanged.", dated);
+    }
     if (row.date <= today && (isRecorded || hasEvidence)) {
       if (!complete || (evidenceOnly && row.date === today && !todayComplete)) return result(row, new Map(), "unavailable",
         "Recorded balance history is incomplete for this row. Current balances are available in the summary above.");
@@ -314,7 +336,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
             [...projectedDeltas.values()].some((delta) => delta !== 0))
           return { ...result(row, withProjections(base), "projected",
             "Running balance includes earlier planned movements. The recorded account balance is retained separately; recorded movements are counted once.", true),
-            recordedAccountBalanceSnapshot: snapshot(historicalBalances(base)) };
+            recordedAccountBalanceSnapshot: snapshot(historicalBalances(base), restoredHistoryAccountIds.size > 0) };
         return result(row, base, "recorded",
           `After recorded activity on ${cutoff.date}. Reconstructed from the dated current balance and later recorded movements; planned entries are excluded.`, true);
       }
@@ -328,6 +350,9 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
       return result(row, withProjections(row.date === today ? withCurrentBankAnchors(displayBases.get(index)) : current), "projected",
         "Projected account balances after this transaction in planner order. Card and loan balances show the amount owed.");
     }
+    if (row.date < today && historyComplete && historyFrom <= row.date && historyThrough >= today)
+      return result(row, displayBases.get(index), "recorded",
+        "Account balances carried forward from recorded history. This unrecorded row does not change any account balance.", true);
     return result(row, new Map(), "unavailable",
       "This past row has no linked recorded transaction. Record or reschedule it to update account balances.");
   });

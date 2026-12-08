@@ -846,6 +846,7 @@ export default function FinanceAppClient({
   const displayedPlanRows = withLivePlannerAccountSnapshots({ accounts, rows: rowsWithBalances, today,
     includePlannedInRecordedSnapshots: true,
     bankPendingTransactions: paymentEvidence,
+    restart: plan?.restart,
     historyTransactions: balanceHistoryMatches ? planActivity.balanceTransactions || [] : [],
     historyFrom: planActivity?.balanceHistoryFrom, historyThrough: planActivity?.balanceHistoryThrough,
     historyComplete: Boolean(balanceHistoryMatches && planActivity?.balanceHistoryComplete) });

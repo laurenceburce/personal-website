@@ -53,6 +53,19 @@ const render = (rows, extra = {}) => renderToStaticMarkup(createElement(Table, {
 const plain = (html) => html.replace(/<[^>]*>/g, "");
 const amountCells = (html) => [...html.matchAll(/<td class="fpt-amount [^"]*">(.*?)<\/td>/g)].map((match) => match[1]);
 
+test("reconstructed pending history keeps numeric balances and labels estimates visibly", () => {
+  const estimated = row({ accountBalanceSnapshot: [
+    { accountId: 1, currency: "USD", balance: 1532.9, estimated: true },
+    { accountId: 34, currency: "PHP", balance: 21040 },
+    { accountId: 37, currency: "PHP", balance: 100, isDebt: true },
+  ] });
+  const html = renderExpanded([estimated]);
+  assert.match(plain(accountCell(html, 1)), /≈ \$1,532\.90/);
+  assert.match(accountCell(html, 1), /aria-label="Estimated"/);
+  assert.doesNotMatch(accountCell(html, 34), /aria-label="Estimated"/);
+  assert.match(plain(html), /≈ marks estimated historical balances while bank transactions finish updating/);
+});
+
 test("statement adjustments show a distinct balance label without edit or delete actions", () => {
   const html = render([row({ id: "transaction:40", transactionId: 40, source: "transaction", date: today,
     kind: "income", amount: 4655.73, currency: "PHP", accountId: 37, completed: true,

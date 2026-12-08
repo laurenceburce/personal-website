@@ -1172,7 +1172,7 @@ export function withBankPendingFundingRows(plan, rows = [], accounts = [], trans
   }
   for (const transaction of pending) if (!claimed.has(String(transaction.id))) {
     claimed.add(String(transaction.id));
-    groups.push({ receipt: transaction, providerPending: transaction });
+    groups.push({ receipt: transaction, owner: ownerFor(transaction), providerPending: transaction });
   }
   const overrides = new Map();
   const added = [];

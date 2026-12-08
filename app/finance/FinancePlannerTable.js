@@ -254,7 +254,7 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
   return <td className={`fpt-account-balance${negative ? " fpt-negative" : ""}${belowMinimum ? " fpt-account-below-minimum" : ""}${overdrawn ? " fpt-account-overdrawn" : ""}`} data-account-id={account.id}
     data-currency={account.currency} data-group-start={groupStart || undefined}
     title={`${row.accountBalanceSnapshotNote || "Account balance after this transaction"}${overdrawn ? " Negative account balance." : ""}${belowMinimum ? ` Below the ${money(account.minimumBalance, account.currency)} minimum balance by ${money(account.minimumBalance - value, account.currency)}.` : ""}${Number.isFinite(value) && debt ? value < 0 ? " Credit balance." : " Balance owed." : ""}${Number.isFinite(recordedSnapshot?.balance) ? ` Recorded balance: ${money(recordedSnapshot.balance, account.currency)}.` : ""}`}>
-    <span>{Number.isFinite(value) ? money(value, account.currency) : "\u2014"}</span>
+    <span>{Number.isFinite(value) ? <>{snapshot?.estimated && <abbr title="Estimated historical balance while bank transactions finish updating" aria-label="Estimated">≈ </abbr>}{money(value, account.currency)}</> : "\u2014"}</span>
     {Number.isFinite(value) && debt && <small className="fp-sr-only">{value < 0 ? "Credit balance" : "Balance owed"}</small>}
     {involved && <div className="fpt-account-tags" role="group" aria-label={`Activity in ${getPlannerAccountLabel(account, accounts)} for ${getPlannerTransactionLabel(row, accounts)}`}>
       {!reconciledFunding && moves.map((move, index) => <AccountChangeTag key={`move-${index}`} amount={move.amount}
@@ -843,6 +843,8 @@ export default function FinancePlannerTable({
       ? "Balance summaries remain available above the table. Manage visible columns under Filters → Columns." : expanded
       ? "USD accounts are blue and PHP accounts green. Running balances include earlier planned rows; current balances stay in the summary above. Hover a balance for its source. Unavailable history is an em dash."
       : "Running balances include earlier planned rows. Current balances remain above. Card totals show amounts owed; negative totals are credit. Expand accounts for individual balances."}</p>
+    {visible.some((row) => row.accountBalanceSnapshot?.some((account) => account.estimated)) &&
+      <p className="fpt-footnote">≈ marks estimated historical balances while bank transactions finish updating.</p>}
     {visible.length > 0 && <details className="fpt-notes">
       <summary>Reserves &amp; planning notes</summary>
       <div className="fpt-notes-list">{visible.map((row) => <article key={row.id} data-notes-for={row.id}>

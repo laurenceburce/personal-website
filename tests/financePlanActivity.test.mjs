@@ -289,6 +289,85 @@ test("account balance history excludes future rows even when the visible range i
   assert.equal(result.balanceTransactions.length, 1);
 });
 
+test("a saved planner opening extends balance evidence without exposing earlier table transactions", async (t) => {
+  const today = activity.financeActivityWindow().today;
+  const openingDate = addDays(today, -50);
+  const start = addDays(today, -7);
+  const earlier = historyRow(70, addDays(openingDate, 1));
+  const visible = historyRow(71, start);
+  for (const serialized of [false, true]) {
+    const document = { salary: { amount: 12345 }, plans: [{ restart: { version: 1, date: openingDate,
+      balances: [{ accountId: 1, balance: 1000 }] } }] };
+    const { api, queries } = historyBackend(t, (sql) => {
+      if (sql === "SELECT document FROM personal_finance_planner WHERE id = 1")
+        return [{ document: serialized ? JSON.stringify(document) : document }];
+      if (sql.startsWith("SELECT t.id,")) return [earlier, visible];
+      if (sql.startsWith("SELECT t.*") && !sql.includes("t.pending = 0") && !sql.includes("WHERE t.pending = 1")) return [visible];
+      return [];
+    });
+    const result = await api.getFinancePlanActivity({ startDate: start, endDate: today });
+    assert.equal(result.configured, true);
+    assert.equal(result.from, start);
+    assert.equal(result.to, today);
+    assert.deepEqual(result.transactions.map((row) => row.id), [71]);
+    assert.deepEqual(result.balanceTransactions.map((row) => row.id), [70, 71]);
+    assert.equal(result.balanceHistoryFrom, openingDate);
+    assert.equal(result.balanceHistoryComplete, true);
+    assert.deepEqual(queries.find(({ sql }) => sql.startsWith("SELECT t.id,")).params, [openingDate, today]);
+    assert.equal(Object.hasOwn(result, "document"), false, "loading the opening floor cannot return the saved planner document");
+    assert.equal(Object.hasOwn(result, "salary"), false);
+  }
+});
+
+test("missing, malformed or unavailable opening metadata retains the existing balance history floor", async (t) => {
+  const today = activity.financeActivityWindow().today;
+  const start = addDays(today, -7);
+  const opening = (date, version = 1) => ({ plans: [{ restart: { version, date } }] });
+  for (const stored of [undefined, "{bad JSON", {}, opening("2026-02-30"), opening("1800-01-01"),
+    opening(addDays(today, 1)), opening(addDays(today, -50), 2), new Error("Planner metadata temporarily unavailable")]) {
+    const { api, queries } = historyBackend(t, (sql) => {
+      if (sql === "SELECT document FROM personal_finance_planner WHERE id = 1") {
+        if (stored instanceof Error) throw stored;
+        return stored === undefined ? [] : [{ document: stored }];
+      }
+      if (sql.startsWith("SELECT t.id,")) return [historyRow(71, start)];
+      return [];
+    });
+    const result = await api.getFinancePlanActivity({ startDate: start, endDate: today });
+    assert.equal(result.configured, true);
+    assert.equal(result.balanceHistoryFrom, start);
+    assert.equal(result.balanceHistoryComplete, true);
+    assert.equal(result.balanceHistoryWarning, "");
+    assert.deepEqual(result.balanceTransactions.map((row) => row.id), [71]);
+    assert.deepEqual(queries.find(({ sql }) => sql.startsWith("SELECT t.id,")).params, [start, today]);
+  }
+});
+
+test("opening-based history remains incomplete on truncation or read failure", async (t) => {
+  const today = activity.financeActivityWindow().today;
+  const openingDate = addDays(today, -50);
+  for (const failed of [false, true]) {
+    const { api } = historyBackend(t, (sql) => {
+      if (sql === "SELECT document FROM personal_finance_planner WHERE id = 1")
+        return [{ document: { plans: [{ restart: { version: 1, date: openingDate } }] } }];
+      if (sql.startsWith("SELECT t.id,")) {
+        if (failed) throw new Error("History unavailable");
+        return Array.from({ length: 10001 }, (_, index) => historyRow(index + 1, openingDate));
+      }
+      if (sql.startsWith("SELECT t.*") && !sql.includes("t.pending = 0") && !sql.includes("WHERE t.pending = 1"))
+        return [historyRow(71, today)];
+      return [];
+    });
+    const result = await api.getFinancePlanActivity({ startDate: today, endDate: today });
+    assert.equal(result.configured, true);
+    assert.equal(result.balanceHistoryFrom, openingDate);
+    assert.equal(result.balanceHistoryComplete, false);
+    assert.deepEqual(result.transactions.map((row) => row.id), [71]);
+    assert.equal(result.balanceTransactions.length, failed ? 0 : 10000);
+    assert.match(result.balanceHistoryWarning, failed ? /could not be loaded/ : /exceeds 10,000/);
+  }
+});
+
 test("a future-only view needs no historical reversal query", async (t) => {
   const today = activity.financeActivityWindow().today;
   const { api, queries } = historyBackend(t, () => []);
@@ -297,6 +376,7 @@ test("a future-only view needs no historical reversal query", async (t) => {
   assert.equal(result.balanceHistoryComplete, true);
   assert.deepEqual(result.balanceTransactions, []);
   assert.ok(!queries.some(({ sql }) => sql.startsWith("SELECT t.id,")));
+  assert.ok(!queries.some(({ sql }) => sql === "SELECT document FROM personal_finance_planner WHERE id = 1"));
 });
 
 test("known earlier statement receipts extend history coverage without changing the visible date window", async (t) => {

@@ -1416,9 +1416,27 @@ async function getFinancePlanBoundaryActivity(database, range, currentDate) {
 // balance, not just transactions inside the visible date range. Keep that
 // evidence separate so it never becomes extra visible or forecast cash flow.
 async function getFinanceBalanceHistory(database, range, currentDate) {
+  let historyFrom = range.from;
+  if (historyFrom <= currentDate) {
+    try {
+      const [planners] = await database.query("SELECT document FROM personal_finance_planner WHERE id = 1");
+      const stored = planners[0]?.document;
+      const document = typeof stored === "string" ? JSON.parse(stored) : stored;
+      const restart = document?.plans?.[0]?.restart;
+      const openingDate = restart?.date;
+      // Reconciling a bank/feed mismatch needs every posted movement since the
+      // captured opening, even when the selected table window starts later.
+      // Only the evidence floor changes; visible transactions keep their range.
+      if (restart?.version === 1 && typeof openingDate === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(openingDate) && openingDate >= "1900-01-01" &&
+          openingDate <= currentDate && Number.isFinite(Date.parse(`${openingDate}T00:00:00Z`)) &&
+          new Date(`${openingDate}T00:00:00Z`).toISOString().slice(0, 10) === openingDate &&
+          openingDate < historyFrom) historyFrom = openingDate;
+    } catch { /* Missing or invalid opening metadata cannot discard available history. */ }
+  }
   const empty = {
     balanceTransactions: [],
-    balanceHistoryFrom: range.from,
+    balanceHistoryFrom: historyFrom,
     balanceHistoryThrough: currentDate,
     balanceHistoryComplete: true,
     balanceHistoryWarning: "",
@@ -1435,7 +1453,7 @@ async function getFinanceBalanceHistory(database, range, currentDate) {
         AND t.kind IN ('income', 'expense') AND t.pending = 0
         AND t.duplicate_of_id IS NULL AND t.is_provider_removed = 0
         AND t.transaction_date >= ? AND t.transaction_date <= ?
-      ORDER BY t.transaction_date ASC, t.id ASC LIMIT 10001`, [range.from, currentDate]);
+      ORDER BY t.transaction_date ASC, t.id ASC LIMIT 10001`, [historyFrom, currentDate]);
     const complete = rows.length <= 10000;
     return {
       ...empty,

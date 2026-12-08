@@ -391,9 +391,14 @@ additional schedule and savings-target columns.
   up, the planner reconciles those pending deductions against the bank's known
   held funds. It retains the transaction details for review and counts the
   confirmed hold once, so stale authorizations cannot deduct the same money
-  again. Affected historical checking or savings balances remain unavailable
-  until posted transaction history supports their reconstruction; current bank
-  balances and future plans remain available.
+  again. Historical balances are reconstructed from the captured starting
+  balances and complete transaction history. When a unique set of pending
+  withdrawals exactly reconciles that history to the bank balance, those
+  withdrawals are included once in the dated history. **≈** marks estimated
+  historical values until posted transaction dates arrive. Unrelated and
+  unrecorded past rows carry their existing balances forward. Current bank
+  balances and future projections stay separate; genuinely unknown or
+  incomplete history remains unavailable.
   Statement reconciliation entries appear as read-only **Balance adjustments**.
   They correct tracked card debt without counting as income, spending, or a card
   payment. Purchases outside the issued statement remain part of current debt.
