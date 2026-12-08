@@ -109,6 +109,27 @@ test("a bill matched with a different bank amount shows its estimate and the act
   assert.doesNotMatch(plain(render([row()])), /Bill estimate/);
 });
 
+test("stale pending bank details explain reconciliation without claiming another cash deduction", () => {
+  const reconciliation = { accountId: 1, currentBalance: 308.26, availableBalance: 166.43,
+    pendingAmount: 2219.64, amount: 141.83, asOf: "2026-12-08" };
+  for (const cardPayment of [false, true]) {
+    const pending = row({ id: "stale-pending", source: cardPayment ? "bankPayment" : "manual",
+      date: "2026-12-08", kind: cardPayment ? "transfer" : "expense", amount: 1658.16, usd: -1658.16,
+      bankPending: true, pendingBankFunding: [], accountMovements: [], bankPendingReconciliation: reconciliation,
+      ...(cardPayment ? { bankPaymentInTransit: true, fundingDebitPending: true,
+        fromAccountId: 1, toAccountId: 37, creditAccountId: 37, cardPaymentPostedDate: "2026-12-05" } : {}) });
+    for (const renderTable of [render, renderExpanded]) {
+      const html = renderTable([pending], { today: "2026-12-08", onRecord() {}, onToggleComplete() {} });
+      const body = renderedRow(html, pending.id);
+      assert.match(plain(body), /Bank feed catching up/);
+      assert.match(plain(body), /Projections use the bank’s available funds while transactions catch up/);
+      assert.doesNotMatch(plain(body), /remains committed|has not posted yet|Funding pending|Withdrawal pending|Mark done|Record payment/);
+      assert.equal(amountCells(body)[0], "-$1,658.16", "the bank transaction amount remains visible");
+      if (renderTable === renderExpanded) assert.deepEqual(changeTags(body, 1), [], "stale evidence cannot claim a second account movement");
+    }
+  }
+});
+
 function find(node, predicate) {
   if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
   if (node && typeof node === "object") return predicate(node) ? node : find(node.props?.children, predicate);

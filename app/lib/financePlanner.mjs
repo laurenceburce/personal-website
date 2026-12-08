@@ -1021,6 +1021,39 @@ export function getBankPaymentFundingRows(plan, accounts = [], transactions = []
   return rows;
 }
 
+/** Bank balances can settle before the transaction feed replaces its old authorizations. */
+export function getBankPendingBalanceReconciliations(accounts = [], transactions = [], { today = localDate() } = {}) {
+  const byAccount = new Map(accounts.filter((account) => account.isLinked &&
+    !["credit", "loan"].includes(account.type || account.account_type) && !account.isArchived && !account.is_archived &&
+    !account.isSyncExcluded && !account.is_sync_excluded && !account.mergedIntoAccountId && !account.merged_into_account_id)
+    .map((account) => [Number(account.id), account]));
+  const pending = new Map();
+  const seen = new Set();
+  for (const transaction of transactions) {
+    const accountId = Number(transaction.accountId);
+    if (transaction.id == null || seen.has(String(transaction.id))) continue;
+    seen.add(String(transaction.id));
+    if (!transaction.pending || !(transaction.provider || transaction.external_provider) ||
+        transaction.is_provider_removed || transaction.duplicate_of_id != null || transaction.kind !== "expense" ||
+        !Number.isFinite(dateTime(transaction.date)) || transaction.date > today ||
+        byAccount.get(accountId)?.currency !== transaction.currency ||
+        !Number.isFinite(Number(transaction.amount)) || !(Number(transaction.amount) > 0)) continue;
+    pending.set(accountId, roundMoney((pending.get(accountId) || 0) + Number(transaction.amount)));
+  }
+  const reconciliations = new Map();
+  for (const [accountId, pendingAmount] of pending) {
+    const account = byAccount.get(accountId);
+    const balances = [account.nativeCurrentBalance, account.nativeAvailableBalance];
+    if (!balances.every((value) => ["number", "string"].includes(typeof value) && String(value).trim() && Number.isFinite(Number(value)))) continue;
+    const [currentBalance, availableBalance] = balances.map((value) => roundMoney(value));
+    const amount = Math.max(0, roundMoney(currentBalance - availableBalance));
+    if (pendingAmount > amount + 0.0000001) reconciliations.set(accountId, {
+      accountId, currentBalance, availableBalance, pendingAmount, amount, asOf: today,
+    });
+  }
+  return reconciliations;
+}
+
 /** Project each unreflected bank withdrawal once, retaining any already-recorded receiving leg. */
 export function withBankPendingFundingRows(plan, rows = [], accounts = [], transactions = [], { today = localDate(), matchingRows = [] } = {}) {
   rows = rows.filter((row) => !row.unexplainedBankPendingFunds);
@@ -1045,6 +1078,18 @@ export function withBankPendingFundingRows(plan, rows = [], accounts = [], trans
   const providerPending = history.filter((transaction) => transaction.pending && Boolean(transaction.provider || transaction.external_provider) &&
     transaction.kind === "expense" && Number(transaction.amount) > 0 &&
     byAccount.get(Number(transaction.accountId))?.currency === transaction.currency);
+  const reconciliations = getBankPendingBalanceReconciliations(accounts, history, { today });
+  const reconciledPending = new Map(providerPending.filter((transaction) => reconciliations.has(Number(transaction.accountId)))
+    .map((transaction) => [String(transaction.id), reconciliations.get(Number(transaction.accountId))]));
+  // The bank is authoritative when its balance has advanced ahead of its feed.
+  // Keep each full authorization as evidence, but do not guess which one posted
+  // or subtract all of them again. Their remaining aggregate hold is shown once.
+  rows = rows.map((row) => {
+    const reconciliation = [...(row.pendingTransactionIds || []), ...(row.pendingFundingTransactionIds || [])]
+      .map((id) => reconciledPending.get(String(id))).find(Boolean);
+    return reconciliation ? { ...row, pendingBankFunding: [], bankPendingBalanceReconciled: true,
+      bankPendingReconciliation: reconciliation } : row;
+  });
   const pending = providerPending.filter((transaction) => !claimed.has(String(transaction.id)));
   const capacity = new Map([...byAccount].map(([accountId, account]) => {
     const values = [account.nativeCurrentBalance, account.nativeAvailableBalance];
@@ -1059,7 +1104,8 @@ export function withBankPendingFundingRows(plan, rows = [], accounts = [], trans
   };
   // Actual authorizations own their bank-held funds first. A separately
   // confirmed card payment can remain a commitment before its bank hold appears.
-  for (const transaction of providerPending) useCapacity(transaction.accountId, transaction.amount);
+  for (const transaction of providerPending) if (!reconciliations.has(Number(transaction.accountId)))
+    useCapacity(transaction.accountId, transaction.amount);
   const heldProviderIds = new Set(providerPending.map((transaction) => String(transaction.id)));
   for (const row of rows.filter((candidate) => candidate.bankPaymentInTransit)) {
     if (!(row.pendingFundingTransactionIds || []).some((id) => heldProviderIds.has(String(id))))
@@ -1133,12 +1179,14 @@ export function withBankPendingFundingRows(plan, rows = [], accounts = [], trans
   for (const { receipt, owner, providerPending } of groups) {
     const account = byAccount.get(Number(receipt.accountId));
     const movement = { accountId: Number(receipt.accountId), currency: receipt.currency, amount: roundMoney(receipt.amount) };
+    const reconciliation = providerPending && reconciliations.get(Number(receipt.accountId));
     const row = { ...(owner || {}), id: owner?.id || `bank-pending-funding:${String(receipt.id)}`,
       source: owner?.source === "transaction" ? "bankPending" : owner?.source || "bankPending",
       ...(owner?.source === "transaction" ? { pendingOriginalSource: "transaction" } : {}),
       kind: owner?.kind || "expense", date: today, projectionDate: today,
       pendingOriginalDate: owner?.pendingOriginalDate || owner?.date || receipt.date, bankPending: true,
-      pendingBankFunding: [movement], completed: false, completionSource: null, recordedInAccounts: false,
+      pendingBankFunding: reconciliation ? [] : [movement], completed: false, completionSource: null, recordedInAccounts: false,
+      ...(reconciliation ? { bankPendingBalanceReconciled: true, bankPendingReconciliation: reconciliation } : {}),
       amount: owner?.amount ?? movement.amount, currency: owner?.currency || receipt.currency,
       accountId: owner?.accountId ?? Number(receipt.accountId),
       description: owner?.description || receipt.merchant || "Bank withdrawal pending",
@@ -1150,13 +1198,15 @@ export function withBankPendingFundingRows(plan, rows = [], accounts = [], trans
   }
   for (const [accountId, amount] of capacity) if (amount != null && amount >= 0.005) {
     const account = byAccount.get(accountId);
+    const reconciliation = reconciliations.get(accountId);
     added.push({ id: `bank-pending-other:${accountId}`, source: "bankPending", kind: "expense", date: today,
       projectionDate: today, pendingOriginalDate: today, bankPending: true, unexplainedBankPendingFunds: true,
       description: `${account.name || "Bank account"} · other pending bank funds`, accountId, currency: account.currency,
       ...nativeFlow(amount, account.currency, "expense"), pendingBankFunding: [{ accountId, currency: account.currency, amount }],
       pendingTransactionIds: [], unreflectedTransactionIds: [], completed: false, completionSource: null,
       bankAvailableEvidence: { currentBalance: Number(account.nativeCurrentBalance), availableBalance: Number(account.nativeAvailableBalance),
-        amount, asOf: today }, fundingAccountName: account.name || "Bank account" });
+        amount, asOf: today }, ...(reconciliation ? { bankPendingBalanceReconciled: true,
+        bankPendingReconciliation: reconciliation } : {}), fundingAccountName: account.name || "Bank account" });
   }
   return [...rows.map((row) => overrides.get(row.id) || row), ...added].sort((first, second) => first.date.localeCompare(second.date));
 }

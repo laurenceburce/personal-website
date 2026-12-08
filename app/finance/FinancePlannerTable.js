@@ -12,6 +12,7 @@ import FinancePlannerRowActions from "./FinancePlannerRowActions";
 import "./finance-planner-table.css";
 
 const fundingPending = (row) => Boolean(row.bankPaymentInTransit && row.fundingDebitPending);
+const bankFeedCatchingUp = (row) => Boolean(row.bankPendingReconciliation && !row.unexplainedBankPendingFunds);
 const recorded = (row, today) => !fundingPending(row) && !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
 const accountRecorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts ||
@@ -97,6 +98,12 @@ function PendingCardFundingDetails({ row, accounts }) {
     {row.cardPaymentPostedDate && <> on {formatDate(row.cardPaymentPostedDate)}</>}.
     {" "}Withdrawal from {funding ? getPlannerAccountLabel(funding, accounts) : "the funding account"} has not posted yet.
     {" "}{money(row.amount, row.currency)} remains committed in the planner.
+  </small>;
+}
+
+function BankBalanceReconciliationDetails() {
+  return <small className="fpt-pending-evidence">
+    Bank balances and pending transactions are out of sync. Projections use the bank’s available funds while transactions catch up.
   </small>;
 }
 
@@ -240,6 +247,7 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
   const pendingFunding = fundingPending(row);
   const receivingCard = pendingFunding && sameAccount(row.toAccountId || row.creditAccountId, account);
   const fundingAccount = pendingFunding && sameAccount(row.fromAccountId, account);
+  const reconciledFunding = bankFeedCatchingUp(row) && sameAccount(row.bankPendingReconciliation.accountId, account);
   const negative = Number.isFinite(value) && (debt ? value > 0 : value < 0);
   const overdrawn = hasNegativeDepositBalance(row, account, snapshot);
   const belowMinimum = hasBelowMinimumDepositBalance(row, account, snapshot);
@@ -249,17 +257,18 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
     <span>{Number.isFinite(value) ? money(value, account.currency) : "\u2014"}</span>
     {Number.isFinite(value) && debt && <small className="fp-sr-only">{value < 0 ? "Credit balance" : "Balance owed"}</small>}
     {involved && <div className="fpt-account-tags" role="group" aria-label={`Activity in ${getPlannerAccountLabel(account, accounts)} for ${getPlannerTransactionLabel(row, accounts)}`}>
-      {moves.map((move, index) => <AccountChangeTag key={`move-${index}`} amount={move.amount}
+      {!reconciledFunding && moves.map((move, index) => <AccountChangeTag key={`move-${index}`} amount={move.amount}
         balanceDelta={move.balanceDelta} currency={move.currency || account.currency} debt={debt}
         note={move.label || row.description}/>)}
-      {!receivingCard && !moves.length && !receipts.length && fallbackAmount != null &&
+      {!reconciledFunding && !receivingCard && !moves.length && !receipts.length && fallbackAmount != null &&
         <AccountChangeTag amount={fallbackAmount} currency={account.currency} debt={debt} note={row.description}/>}
       {receivingCard && <span className="fpt-info-tag">Payment posted</span>}
-      {fundingAccount && <span className="fpt-info-tag">Withdrawal pending</span>}
-      {row.bankPending ? <span className="fpt-info-tag" title={(row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean).join(" · ")}>Pending at bank</span>
+      {fundingAccount && !reconciledFunding && <span className="fpt-info-tag">Withdrawal pending</span>}
+      {reconciledFunding ? <span className="fpt-info-tag">Bank feed catching up</span>
+        : row.bankPending ? <span className="fpt-info-tag" title={(row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean).join(" · ")}>Pending at bank</span>
         : row.bankPendingRemoved ? <span className="fpt-info-tag">Pending charge removed</span>
         : row.awaitingBankSync && <span className="fpt-info-tag">Awaiting bank match</span>}
-      {extraReceipts.map((item, index) => <AccountChangeTag key={`receipt-${index}`}
+      {!reconciledFunding && extraReceipts.map((item, index) => <AccountChangeTag key={`receipt-${index}`}
         amount={(item.kind === "income" ? 1 : -1) * item.amount} currency={item.currency || account.currency} debt={debt}
         note={`${item.description || item.merchant || "Bank transaction"} · ${formatDate(item.date || row.date)}`}/>)}
     </div>}
@@ -762,6 +771,7 @@ export default function FinancePlannerTable({
                 </FinancePlannerRowActions>}
               </div>
                 {row.isOpeningBalance ? <span className="fpt-status-pill">Start</span>
+                  : bankFeedCatchingUp(row) ? <span className="fpt-status-pill fpt-status-review">Bank feed catching up</span>
                   : pendingFunding ? <span className="fpt-status-pill fpt-status-pending">Funding pending</span>
                   : row.statementReconciliation ? <span className="fpt-status-pill">Balance adjustment</span>
                   : row.bankPending ? <span className="fpt-status-pill fpt-status-pending">Pending</span>
@@ -777,11 +787,11 @@ export default function FinancePlannerTable({
               {(accountContext || awaitingBankMatch) && <small className="fpt-transaction-accounts">{accountContext}
                 {awaitingBankMatch && <span className="fpt-bank-match-tag">Awaiting bank match</span>}
               </small>}
-              {row.bankPending && <small className="fpt-pending-evidence">
+              {bankFeedCatchingUp(row) ? <BankBalanceReconciliationDetails/> : row.bankPending && <small className="fpt-pending-evidence">
                 {[...new Set((row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean))].join(" · ") || "Bank charge"} · Pending at bank
               </small>}
               {row.bankPendingRemoved && <small className="fpt-pending-evidence">The bank removed its pending charge. Review this entry before recording it.</small>}
-              <PendingCardFundingDetails row={row} accounts={accounts}/>
+              {!bankFeedCatchingUp(row) && <PendingCardFundingDetails row={row} accounts={accounts}/>}
               {Number.isFinite(row.amountDifference) && Number.isFinite(row.scheduledAmount) && Math.abs(row.amountDifference) > 0.01 &&
                 <small className="fpt-pending-evidence">Bill estimate {money(row.scheduledAmount, row.currency)} · Bank amount {money(row.amount, row.currency)}</small>}
               <CardPaymentDetails row={row}/>
@@ -820,7 +830,7 @@ export default function FinancePlannerTable({
             .filter(([, value]) => Number.isFinite(value)).map(([label, value, currency]) =>
               <div key={`${label}-${currency}`}><dt>{label} · {currency}</dt><dd>{money(value, currency)}</dd></div>)}
         </dl>
-        <div className="fpt-note-content">{fundingPending(row) ? <PendingCardFundingDetails row={row} accounts={accounts}/> : <SourceLabel row={row}/>} {row.notes && <p>{row.notes}</p>}</div>
+        <div className="fpt-note-content">{bankFeedCatchingUp(row) ? <BankBalanceReconciliationDetails/> : fundingPending(row) ? <PendingCardFundingDetails row={row} accounts={accounts}/> : <SourceLabel row={row}/>} {row.notes && <p>{row.notes}</p>}</div>
       </article>)}</div>
     </details>}
   </section>;

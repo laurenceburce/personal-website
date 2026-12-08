@@ -374,6 +374,12 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
     if (row.source === "transaction" && embeddedTransactions.get(row.id)?.length) {
       // A grouped pair contains actual bank records rather than another
       // projected transfer between their source and destination.
+    } else if (row.pendingBankFunding) {
+      // Reconciled bank evidence owns the remaining native funding, including
+      // an empty list when the bank balance already absorbed old authorizations.
+      // Scheduled reserve and bill metadata cannot recreate those forecast legs.
+      movements = row.pendingBankFunding.map((funding) => movement(funding.accountId, -funding.amount, funding.currency,
+        "paymentFundingPending", row.description)).filter(Boolean);
     } else if (row.source === "reserve") {
       for (const allocation of row.reserveAllocations || []) {
         const bill = document.bills?.find(
@@ -498,9 +504,6 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
             `${row.description}: assign payment and reserve accounts to track its complete cash movement.`,
           );
       }
-    } else if (row.pendingBankFunding) {
-      movements = row.pendingBankFunding.map((funding) => movement(funding.accountId, -funding.amount, funding.currency,
-        "paymentFundingPending", row.description)).filter(Boolean);
     } else if (row.bankPaymentInTransit) {
       // The card's reported balance already contains the receiving credit.
       // Reserve only the funding withdrawal; no reserve or second card credit

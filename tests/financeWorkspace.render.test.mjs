@@ -1880,6 +1880,60 @@ test("a balance read failure keeps the plan popup and its last bank data availab
   );
 });
 
+test("an unavailable planner refresh keeps the loaded document and account balances", async () => {
+  const account = { id: 1, name: "Checking", type: "checking", currency: "USD", nativeCurrentBalance: 1000 };
+  const props = fixture("accounts", 0, {}, { accounts: [account] });
+  const renderWorkspace = workspaceHarness(props);
+  const panel = () => findElement(renderWorkspace(), (node) => node.type?.name === "BankAccountsPanel");
+  const before = structuredClone(panel().props.document);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url.startsWith("/api/finance/activity")) return { ok: true, json: async () => props.initialActivity };
+    if (url === "/api/finance/planner") return { ok: true, json: async () => ({
+      configured: false, revision: 0, document: { salary: {}, bills: [], allocations: [], plans: [] },
+      warning: "Database temporarily unavailable. Keeping saved data.",
+    }) };
+    throw new Error(`Unexpected refresh request: ${url}`);
+  };
+  try {
+    await assert.rejects(panel().props.onRefresh(), /Database temporarily unavailable/);
+    assert.deepEqual(panel().props.document, before);
+    assert.equal(panel().props.activity.accounts[0].nativeCurrentBalance, 1000);
+    assert.equal(panel().props.busy, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("an older overlapping account refresh cannot replace a newer planner revision", async () => {
+  const props = fixture("accounts", 0);
+  const renderWorkspace = workspaceHarness(props);
+  const panel = () => findElement(renderWorkspace(), (node) => node.type?.name === "BankAccountsPanel");
+  const originalFetch = globalThis.fetch;
+  let releaseOlder;
+  let plannerRequests = 0;
+  const older = new Promise((resolve) => { releaseOlder = resolve; });
+  const result = (revision, amount) => ({ ok: true, json: async () => ({ ...props.snapshot, revision,
+    document: { ...props.snapshot.document, salary: { ...props.snapshot.document.salary, amount } },
+  }) });
+  globalThis.fetch = async (url) => {
+    if (url.startsWith("/api/finance/activity")) return { ok: true, json: async () => props.initialActivity };
+    if (url === "/api/finance/planner") return ++plannerRequests === 1 ? older : result(3, 3000);
+    throw new Error(`Unexpected refresh request: ${url}`);
+  };
+  try {
+    const first = panel().props.onRefresh();
+    await panel().props.onRefresh();
+    assert.equal(panel().props.document.salary.amount, 3000);
+    releaseOlder(result(2, 2000));
+    await first;
+    assert.equal(panel().props.document.salary.amount, 3000);
+  } finally {
+    releaseOlder(result(2, 2000));
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("saving a monthly bill as payday switches to its new view and recomputes the workspace", async () => {
   const react = require("react");
   const state = [];

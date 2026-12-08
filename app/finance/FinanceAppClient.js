@@ -771,6 +771,7 @@ export default function FinanceAppClient({
     ...(activity.transactions || []),
     ...(planRecordsMatch ? planActivity.creditCardPaymentTransactions || [] : []),
     ...(planRecordsMatch ? planActivity.transactions || [] : []),
+    ...(planRecordsMatch ? planActivity.matchingTransactions || [] : []),
   ], [activity.bankPaymentTransactions, activity.transactions, planActivity, planRecordsMatch]);
   const pendingBankPayments = useMemo(() => plan && paymentEvidenceComplete
     ? getBankPaymentFundingRows({ ...plan, startDate: today, endDate: today }, accounts, paymentEvidence, { today }) : [],
@@ -844,6 +845,7 @@ export default function FinanceAppClient({
   const balanceHistoryMatches = planRecordsMatch;
   const displayedPlanRows = withLivePlannerAccountSnapshots({ accounts, rows: rowsWithBalances, today,
     includePlannedInRecordedSnapshots: true,
+    bankPendingTransactions: paymentEvidence,
     historyTransactions: balanceHistoryMatches ? planActivity.balanceTransactions || [] : [],
     historyFrom: planActivity?.balanceHistoryFrom, historyThrough: planActivity?.balanceHistoryThrough,
     historyComplete: Boolean(balanceHistoryMatches && planActivity?.balanceHistoryComplete) });
@@ -1739,7 +1741,13 @@ export default function FinanceAppClient({
                   throw new Error(
                     "Your connection was saved, but account data could not be refreshed. Use Refresh activity to try again.",
                   );
-                setState(await response.json());
+                const result = await response.json();
+                if (!result.configured)
+                  throw new Error(
+                    result.warning ||
+                      "The planner is temporarily unavailable. Keeping the last loaded data. Try refreshing again.",
+                  );
+                setState((current) => result.revision >= current.revision ? result : current);
               }}
               onNotice={setNotice}
               onError={setError}

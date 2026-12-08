@@ -31,6 +31,78 @@ test("bank availability is shown separately while projections subtract pending h
   assert.deepEqual(accounts, before);
 });
 
+test("bank balance and pending-feed disagreement hides only affected historical account balances", () => {
+  const date = "2026-12-08";
+  const accounts = [{ ...account(1, "checking", 308.26), isLinked: true, nativeAvailableBalance: 166.43 },
+    account(2, "savings", 50), account(3, "credit", 100, "PHP")];
+  const pending = [{ id: 99, date: "2026-12-07", accountId: 1, kind: "expense", amount: 2219.64,
+    currency: "USD", provider: "plaid", pending: true }];
+  const history = [{ id: 1, date: "2026-12-07", accountId: 1, kind: "expense", amount: 20, currency: "USD" },
+    { id: 2, date, accountId: 2, kind: "income", amount: 10, currency: "USD" }];
+  const rows = [{ id: "transaction:1", date: history[0].date, source: "transaction", transactionId: 1, completed: true },
+    flow("planned-today", date, [movement(1, -5)]),
+    { id: "transaction:2", date, source: "transaction", transactionId: 2, completed: true },
+    flow("future", "2026-12-09", [movement(1, -10)])];
+  const input = { accounts, rows, today: date, historyTransactions: history, bankPendingTransactions: pending,
+    historyFrom: "2026-12-01", historyThrough: date, historyComplete: true, includePlannedInRecordedSnapshots: true };
+  const before = structuredClone(input);
+  const snapshots = withLivePlannerAccountSnapshots(input);
+  const balances = (index) => snapshots[index].accountBalanceSnapshot.map((row) => row.balance);
+  assert.deepEqual(balances(0), [null, 40, 100]);
+  assert.deepEqual(balances(1), [303.26, 40, 100], "today's prospective rows retain the known current checking anchor");
+  assert.deepEqual(balances(2), [null, 50, 100]);
+  assert.equal(snapshots[2].recordedAccountBalanceSnapshot[0].balance, null,
+    "the recorded tooltip cannot retain an unsupported reconstructed checking balance");
+  assert.equal(snapshots[0].projectedBalanceUsd, null);
+  assert.match(snapshots[0].accountBalanceSnapshotNote, /Historical balances for Account 1 are unavailable/);
+  assert.match(snapshots[0].accountBalanceSnapshotNote, /pending transactions reconcile/);
+  assert.deepEqual(balances(3), [293.26, 50, 100], "future projections continue from the known current account values");
+  const summary = getLivePlannerAnalytics({ accounts, rows, today: date, range: { startDate: date, endDate: "2026-12-09" } });
+  assert.equal(summary.accounts.find((row) => row.id === 1).current, 308.26);
+  assert.equal(summary.accounts.find((row) => row.id === 1).available, 166.43);
+  assert.deepEqual(input, before);
+
+  const historicalOnly = withLivePlannerAccountSnapshots({ ...input, rows: rows.slice(0, 1) });
+  assert.equal(historicalOnly[0].accountBalanceSnapshot[0].balance, null,
+    "a history-only view still recognizes disagreement from separately supplied pending evidence");
+  const aligned = withLivePlannerAccountSnapshots({ ...input, accounts: [
+    { ...accounts[0], nativeAvailableBalance: 308.26 }, ...accounts.slice(1),
+  ], bankPendingTransactions: [] });
+  assert.equal(aligned[0].accountBalanceSnapshot[0].balance, 308.26,
+    "history becomes available again when the transaction feed catches up");
+});
+
+test("pending reconciliation row metadata protects history when the raw pending feed is outside the loaded history", () => {
+  const date = "2026-12-08";
+  const accounts = [{ ...account(1, "checking", 308.26), isLinked: true, nativeAvailableBalance: 166.43 }, account(2, "savings", 50)];
+  const receipt = { id: 1, date: "2026-12-07", accountId: 2, kind: "income", amount: 10, currency: "USD" };
+  const rows = [{ id: "transaction:1", date: receipt.date, source: "transaction", transactionId: 1, completed: true },
+    flow("reconciled-hold", date, [movement(1, -141.83)], { bankPending: true,
+      bankPendingBalanceReconciled: true, bankPendingReconciliation: { accountId: 1 } })];
+  const snapshots = withLivePlannerAccountSnapshots({ accounts, rows, today: date, historyTransactions: [receipt],
+    historyFrom: receipt.date, historyThrough: date, historyComplete: true });
+  assert.deepEqual(snapshots[0].accountBalanceSnapshot.map((row) => row.balance), [null, 50]);
+  assert.deepEqual(snapshots[1].accountBalanceSnapshot.map((row) => row.balance), [166.43, 50]);
+  assert.match(snapshots[0].accountBalanceSnapshotNote, /Historical balances/);
+  assert.doesNotMatch(snapshots[1].accountBalanceSnapshotNote, /Historical balances/);
+});
+
+test("today's prospective checking rows start from reported funds after reconciled holds despite later recorded activity", () => {
+  const date = "2026-12-08";
+  const accounts = [{ ...account(1, "checking", 308.26), isLinked: true, nativeAvailableBalance: 166.43 }, account(2, "savings", 50)];
+  const receipt = { id: 1, date, accountId: 1, kind: "expense", amount: 20, currency: "USD" };
+  const rows = [flow("reconciled-hold", date, [movement(1, -141.83)], { bankPending: true,
+    bankPendingBalanceReconciled: true, bankPendingReconciliation: { accountId: 1 } }),
+    flow("planned-today", date, [movement(1, -10)]),
+    { id: "transaction:1", date, source: "transaction", transactionId: 1, completed: true },
+    flow("planned-tomorrow", "2026-12-09", [movement(1, -5)])];
+  const snapshots = withLivePlannerAccountSnapshots({ accounts, rows, today: date, historyTransactions: [receipt],
+    historyFrom: date, historyThrough: date, historyComplete: true });
+  assert.deepEqual(snapshots.map((row) => row.accountBalanceSnapshot[0].balance), [166.43, 156.43, null, 151.43]);
+  assert.doesNotMatch(snapshots[1].accountBalanceSnapshotNote, /Historical balances/);
+  assert.equal(snapshots[1].projectedBalanceUsd, 206.43);
+});
+
 test("provider payment metadata preserves historical card debt until its confirmed receiving date", () => {
   const today = "2026-12-07";
   const accounts = [account(1, "checking", 2132.90), { ...account(32, "credit", 1075.39), isLinked: true,

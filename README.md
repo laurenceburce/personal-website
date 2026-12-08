@@ -379,6 +379,13 @@ additional schedule and savings-target columns.
   authorizations replace their matching local commitments; unmatched holds appear
   separately. Any remaining held funds without transaction details are labeled
   **Other bank pending funds** until the bank supplies those details.
+  If the bank updates its balances before its pending transaction feed catches
+  up, the planner reconciles those pending deductions against the bank's known
+  held funds. It retains the transaction details for review and counts the
+  confirmed hold once, so stale authorizations cannot deduct the same money
+  again. Affected historical checking or savings balances remain unavailable
+  until posted transaction history supports their reconstruction; current bank
+  balances and future plans remain available.
   Statement reconciliation entries appear as read-only **Balance adjustments**.
   They correct tracked card debt without counting as income, spending, or a card
   payment. Purchases outside the issued statement remain part of current debt.

@@ -15,6 +15,7 @@ import {
   getCreditCardObligations,
   getCreditCardPaymentDate,
   getBankPaymentFundingRows,
+  getBankPendingBalanceReconciliations,
   getProviderCardPaymentHistory,
   withBankPendingFundingRows,
   getPlanOpening,
@@ -254,6 +255,129 @@ test("pending provider authorizations share the existing PayPal, conversion and 
     planId: "live", planRowId: manual[index].planRowId }));
   const settled = withBankPendingFundingRows(chosen, cardRows, accounts, [...manual, ...posted], { today });
   assert.equal(settled.filter((row) => row.pendingBankFunding).length, 0, "provider-posted replacements do not retain provisional cash reservations");
+});
+
+test("balances that settle before the pending feed never deduct the same checking withdrawals again", () => {
+  const { accounts: originalAccounts, plan: originalPlan } = receivedCardPaymentFixture();
+  const today = "2026-12-08";
+  const accounts = originalAccounts.map((account) => account.id === 1 ? { ...account,
+    nativeCurrentBalance: 308.26, nativeAvailableBalance: 166.43 } : account);
+  accounts.push({ id: 34, name: "PHP receiving account", type: "savings", currency: "PHP", nativeCurrentBalance: 50000 });
+  const plan = { ...originalPlan, entries: [{ id: "convert", date: "2026-12-04", kind: "conversion",
+    description: "Conversion", currency: "USD", amount: 500, fromAccountId: 1, toAccountId: 34, receivedAmount: 31540 }] };
+  const withdrawals = [
+    { id: 73025, date: "2026-12-06", amount: 35.50, merchant: "Remitly" },
+    { id: 86538, date: "2026-12-07", amount: 19.99, merchant: "PayPal", planRowId: "entry:paypal-large" },
+    { id: 86539, date: "2026-12-07", amount: 5.99, merchant: "PayPal", planRowId: "entry:paypal-small" },
+    { id: 86540, date: "2026-12-07", amount: 1658.16, merchant: "CAPITAL ONE PAYMENT" },
+    { id: 86541, date: "2026-12-07", amount: 500, merchant: "Remitly", planRowId: "entry:convert" },
+  ].map((row) => ({ ...row, accountId: 1, currency: "USD", kind: "expense", provider: "plaid", pending: true,
+    ...(row.planRowId ? { planId: "live" } : {}) }));
+  const received = { id: 60000, date: "2026-12-04", kind: "income", amount: 31540, currency: "PHP", accountId: 34,
+    planId: "live", planRowId: "entry:convert" };
+  const transactions = [...withdrawals, received, { ...withdrawals[0] }];
+  const owners = withdrawals.filter((row) => row.planRowId).map((row) => ({ id: row.planRowId, date: row.date,
+    source: "manual", bankPending: true, pendingTransactionIds: [row.id], amount: row.amount, currency: "USD",
+    kind: row.planRowId === "entry:convert" ? "conversion" : "expense", description: row.merchant,
+    ...(row.planRowId === "entry:convert" ? { fromAccountId: 1, toAccountId: 34, receivedAmount: 31540,
+      recordedTransactions: [received], usd: -500, php: 31540 } : { accountId: 1, usd: -row.amount, php: 0 }) }));
+  const funding = getBankPaymentFundingRows({ ...plan, entries: [] }, accounts, transactions, { today });
+  const future = { id: "next-conversion", date: "2026-12-18", source: "manual", kind: "conversion",
+    amount: 900, currency: "USD", fromAccountId: 1, toAccountId: 34, receivedAmount: 56772 };
+  const before = structuredClone({ accounts, plan, transactions, owners, funding, future });
+  const combined = withBankPendingFundingRows(plan, [...owners, ...funding, future], accounts, transactions, { today });
+  const projection = buildAccountPlan(plan, { salary: {}, bills: [], allocations: [] }, 63,
+    { accounts, rows: combined, today }).rows;
+  const current = projection.filter((row) => row.date <= today);
+  assert.equal(current.at(-1).accountBalances[1], 166.43,
+    "the current 308.26 balance has already absorbed the old 2219.64 pending feed; only the bank's remaining141.83 hold is deducted");
+  assert.equal(current.at(-1).accountBalances[34], 50000, "the receiving conversion stays recorded once");
+  assert.equal(current.at(-1).accountBalances[32], 1075.39, "the received card payment cannot credit its card twice");
+  const reconciliation = getBankPendingBalanceReconciliations(accounts, transactions, { today }).get(1);
+  assert.deepEqual(reconciliation, { accountId: 1, currentBalance: 308.26, availableBalance: 166.43,
+    pendingAmount: 2219.64, amount: 141.83, asOf: today });
+  const held = combined.filter((row) => row.unexplainedBankPendingFunds);
+  assert.equal(held.length, 1);
+  assert.equal(held[0].amount, 141.83);
+  const suppressed = combined.filter((row) => row.bankPendingReconciliation && !row.unexplainedBankPendingFunds);
+  assert.equal(suppressed.length, 5, "all old authorizations retain one visible owner, including the card payment");
+  assert.ok(suppressed.every((row) => row.pendingBankFunding.length === 0));
+  assert.equal(suppressed.find((row) => row.bankPaymentInTransit).amount, 1658.16, "the bank's full transaction evidence is retained");
+  const analytics = getLivePlannerAnalytics({ accounts, rows: current, range: { startDate: today, endDate: today }, today });
+  assert.equal(analytics.accounts.find((account) => account.id === 1).projected, 166.43);
+  assert.equal(projection.at(-1).accountBalances[1], -733.57, "future plans still deduct their full amounts");
+  assert.equal(projection.at(-1).accountBalances[34], 106772);
+  assert.deepEqual(withBankPendingFundingRows(plan, combined, accounts, transactions, { today }), combined,
+    "refreshing rebuilds the same single aggregate hold");
+  const settledTransactions = [...withdrawals.map((row) => ({ ...row, pending: false })), received];
+  assert.deepEqual(getBankPaymentFundingRows({ ...plan, entries: [] }, accounts, settledTransactions, { today }), [],
+    "the posted bank debit retires its received-card funding commitment");
+  const document = { salary: {}, bills: [], allocations: [] };
+  const afterFeedUpdate = withBankPendingFundingRows(plan,
+    buildPlanRows(plan, document, 63, { accounts, transactions: settledTransactions, today }), accounts, settledTransactions, { today });
+  assert.equal(afterFeedUpdate.some((row) => row.bankPendingReconciliation), false, "posted replacements end the feed mismatch");
+  const settledProjection = buildAccountPlan(plan, document, 63, { accounts, rows: afterFeedUpdate, today }).rows;
+  assert.equal(settledProjection.filter((row) => row.date <= today).at(-1).accountBalances[1], 166.43,
+    "importing already-reflected posted replacements cannot change the current projection");
+  const releasedAccounts = accounts.map((account) => account.id === 1 ? { ...account, nativeAvailableBalance: 308.26 } : account);
+  const released = withBankPendingFundingRows(plan,
+    buildPlanRows(plan, document, 63, { accounts: releasedAccounts, transactions: settledTransactions, today }),
+    releasedAccounts, settledTransactions, { today });
+  assert.equal(released.some((row) => row.unexplainedBankPendingFunds), false, "released bank holds leave no residual cash commitment");
+  const releasedProjection = buildAccountPlan(plan, document, 63, { accounts: releasedAccounts, rows: released, today }).rows;
+  assert.equal(releasedProjection.filter((row) => row.date <= today).at(-1).accountBalances[1], 308.26);
+  assert.deepEqual({ accounts, plan, transactions, owners, funding, future }, before);
+});
+
+test("pending balance reconciliation is native, account-specific, and requires known bank availability", () => {
+  const today = "2026-12-08";
+  const accounts = [
+    { id: 1, type: "checking", currency: "USD", isLinked: true, nativeCurrentBalance: 100, nativeAvailableBalance: 100 },
+    { id: 2, type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 200, nativeAvailableBalance: 150 },
+    { id: 3, type: "checking", currency: "PHP", isLinked: true, nativeCurrentBalance: 100, nativeAvailableBalance: null },
+    { id: 4, type: "credit", currency: "USD", isLinked: true, nativeCurrentBalance: 100, nativeAvailableBalance: 100 },
+  ];
+  const transactions = accounts.map((account) => ({ id: account.id, accountId: account.id, date: today,
+    kind: "expense", amount: 50, currency: account.currency, pending: true, provider: "plaid" }));
+  const reconciliation = getBankPendingBalanceReconciliations(accounts, transactions, { today });
+  assert.deepEqual([...reconciliation.keys()], [1]);
+  const plan = { id: "live", startDate: today, endDate: today, entries: [] };
+  const combined = withBankPendingFundingRows(plan, [], accounts, transactions, { today });
+  const projection = buildAccountPlan(plan, { salary: {}, bills: [], allocations: [] }, 63, { accounts, rows: combined, today }).rows;
+  assert.equal(projection.at(-1).accountBalances[1], 100, "zero remaining holds do not fabricate a new withdrawal");
+  assert.equal(projection.at(-1).accountBalances[2], 150, "consistent bank holds keep their exact transaction movement");
+  assert.equal(projection.at(-1).accountBalances[3], 50, "unknown availability cannot establish that a pending withdrawal posted");
+  assert.ok(combined.find((row) => row.accountId === 1).bankPendingReconciliation);
+  assert.equal(combined.find((row) => row.accountId === 2).bankPendingReconciliation, undefined);
+  assert.deepEqual(getBankPendingBalanceReconciliations(accounts, transactions.map((row) => ({ ...row, pending: false })), { today }), new Map(),
+    "posted replacements end the feed mismatch");
+});
+
+test("bank funding evidence overrides scheduled allocation, reserve and annual-payment forecast legs", () => {
+  const today = "2026-12-08";
+  const accounts = [
+    { id: 1, type: "checking", currency: "USD", isLinked: true, nativeCurrentBalance: 100, nativeAvailableBalance: 100 },
+    { id: 2, type: "savings", currency: "USD", isLinked: true, nativeCurrentBalance: 200, nativeAvailableBalance: 200 },
+  ];
+  const plan = { id: "live", startDate: today, endDate: today, accountLinks: { availableUsdAccountId: 1,
+    savingsUsdAccountId: 2, annualReserveUsdAccountId: 2 }, entries: [] };
+  const document = { salary: {}, allocations: [], bills: [{ id: "annual", name: "Annual", accountId: 1,
+    reserveAccountId: 2, sourceAccountId: 1, currency: "USD" }] };
+  for (const metadata of [
+    { source: "allocation", allocationKind: "savings", accountId: 2, sourceAccountId: 1 },
+    { source: "reserve", reserveAllocations: [{ billId: "annual", amount: 50, sourceAccountId: 1, reserveAccountId: 2 }] },
+    { source: "bill", annualPayment: true, accountId: 1, reserveAccountId: 2, reserveUsed: 50, grossAmount: 50 },
+  ]) {
+    const owner = { id: "scheduled", date: today, amount: 50, currency: "USD", kind: "expense", description: "Scheduled",
+      bankPending: true, pendingTransactionIds: [1], ...metadata };
+    const transaction = { id: 1, accountId: 1, date: today, kind: "expense", amount: 50,
+      currency: "USD", pending: true, provider: "plaid" };
+    const combined = withBankPendingFundingRows(plan, [owner], accounts, [transaction], { today });
+    const result = buildAccountPlan(plan, document, 63, { accounts, rows: combined, today }).rows;
+    assert.deepEqual(result[0].accountMovements, [], JSON.stringify(metadata));
+    assert.equal(result[0].accountBalances[1], 100);
+    assert.equal(result[0].accountBalances[2], 200, "an already-received scheduled transfer is not credited twice");
+  }
 });
 
 test("a recorded bank expense awaiting its feed match stays recorded without provider hold or availability evidence", () => {
