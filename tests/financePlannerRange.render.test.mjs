@@ -138,3 +138,86 @@ test("loading feedback explains the timeline refresh while preserving the viewin
   assert.match(html, /role="status">Updating timeline/);
   assert.match(html, /Apply dates/);
 });
+
+test("calendar presets select complete inclusive months and years across January and leap years", () => {
+  for (const [date, expected] of [
+    ["2027-01-08", { "Current month": ["2027-01-01", "2027-01-31"], "Previous month": ["2026-12-01", "2026-12-31"],
+      "Current year": ["2027-01-01", "2027-12-31"], "Previous year": ["2026-01-01", "2026-12-31"] }],
+    ["2028-03-01", { "Current month": ["2028-03-01", "2028-03-31"], "Previous month": ["2028-02-01", "2028-02-29"],
+      "Current year": ["2028-01-01", "2028-12-31"], "Previous year": ["2027-01-01", "2027-12-31"] }],
+    ["2026-12-08", { "Current month": ["2026-12-01", "2026-12-31"], "Previous month": ["2026-11-01", "2026-11-30"],
+      "Current year": ["2026-01-01", "2026-12-31"], "Previous year": ["2025-01-01", "2025-12-31"] }],
+  ]) {
+    const form = harness();
+    for (const [label, [startDate, endDate]] of Object.entries(expected)) {
+      button(form.render({ today: date }), label).props.onClick();
+      assert.deepEqual(form.calls.at(-1), { startDate, endDate }, `${date}: ${label}`);
+    }
+  }
+});
+
+test("calendar presets respect the planner start without replacing unavailable periods with future dates", () => {
+  const form = harness();
+  const props = { today: "2026-12-08", minDate: "2026-12-05" };
+  for (const label of ["Previous month", "Previous year"]) {
+    const preset = button(form.render(props), label);
+    assert.equal(preset.props.disabled, true);
+    assert.equal(preset.props["aria-pressed"], false);
+    assert.match(preset.props.title, /Earlier activity is in Transactions/);
+    preset.props.onClick();
+    assert.deepEqual(form.calls, []);
+  }
+  button(form.render(props), "Current month").props.onClick();
+  assert.deepEqual(form.calls.at(-1), { startDate: "2026-12-05", endDate: "2026-12-31" });
+  assert.match(button(form.render(props), "Current month").props.title, /planner start/);
+  button(form.render(props), "Current year").props.onClick();
+  assert.deepEqual(form.calls.at(-1), { startDate: "2026-12-05", endDate: "2026-12-31" });
+  const future = form.render({ today: "2026-12-08", minDate: "2027-02-01" });
+  assert.equal(button(future, "Current month").props.disabled, true);
+});
+
+test("compact dates keep calendar presets directly accessible while custom inputs start collapsed", () => {
+  const form = harness();
+  const tree = form.render({ compact: true, today: "2026-12-08" });
+  const select = find(tree, (node) => node.type === "select" && node.props["aria-label"] === "Date range preset");
+  assert.ok(select);
+  assert.equal(select.props.value, "custom");
+  assert.equal(find(tree, (node) => node.type === "details").props.open, false);
+  select.props.onChange({ target: { value: "Current month" } });
+  assert.deepEqual(form.calls.at(-1), { startDate: "2026-12-01", endDate: "2026-12-31" });
+  const next = form.render({ range: form.calls.at(-1) });
+  assert.equal(find(next, (node) => node.type === "select").props.value, "Current month");
+  assert.match(plain(renderToStaticMarkup(next)), /inclusive/);
+  find(next, (node) => node.type === "select").props.onChange({ target: { value: "custom" } });
+  const custom = form.render();
+  assert.equal(find(custom, (node) => node.type === "details").props.open, true);
+  assert.equal(find(custom, (node) => node.type === "select").props.value, "custom");
+  assert.equal(input(custom, "From").props.value, "2026-12-01");
+  assert.equal(input(custom, "Through").props.value, "2026-12-31");
+  assert.equal(form.calls.length, 1, "opening custom dates does not apply or save a range");
+});
+
+test("compact custom dates stay open while correcting an invalid range", () => {
+  const form = harness();
+  find(form.render({ compact: true }), (node) => node.type === "details").props.onToggle({ currentTarget: { open: true } });
+  input(form.render(), "From").props.onChange({ target: { value: "2026-12-31" } });
+  input(form.render(), "Through").props.onChange({ target: { value: "2026-11-01" } });
+  find(form.render(), (node) => node.type === "form").props.onSubmit({ preventDefault() {} });
+  assert.equal(find(form.render(), (node) => node.type === "details").props.open, true);
+  assert.ok(find(form.render(), (node) => node.props?.role === "alert"));
+  input(form.render(), "Through").props.onChange({ target: { value: "2027-01-01" } });
+  const corrected = form.render();
+  assert.equal(find(corrected, (node) => node.type === "details").props.open, true);
+  assert.equal(find(corrected, (node) => node.props?.role === "alert"), undefined);
+  find(corrected, (node) => node.type === "form").props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(form.calls.at(-1), { startDate: "2026-12-31", endDate: "2027-01-01" });
+});
+
+test("a custom period before the planner start reports an error and retains the current view", () => {
+  const form = harness();
+  input(form.render({ today: "2026-12-08", minDate: "2026-11-20", compact: true }), "From").props.onChange({ target: { value: "2026-10-01" } });
+  input(form.render(), "Through").props.onChange({ target: { value: "2026-10-31" } });
+  find(form.render(), (node) => node.type === "form").props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(form.calls, []);
+  assert.match(find(form.render(), (node) => node.props?.role === "alert").props.children, /on or after the planner start/);
+});

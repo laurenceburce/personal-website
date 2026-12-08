@@ -174,8 +174,13 @@ additional schedule and savings-target columns.
   day so activity already covered by the opening balances is not replayed.
   New transactions entered on the start day still work normally. Refreshes and
   later days do not repeat the reset or replace its captured opening values.
-  Use date presets or custom **From / Through** dates to browse activity since that start and
-  upcoming payments. These dates change only the view and can be shared in the URL;
+  The transactions table appears first, followed by refresh/settings controls,
+  balance summaries, reference rates, and supporting details. Use **Show** above
+  the table for **Current month**, **Previous month**, **Current year**,
+  **Previous year**, or upcoming date presets. Expand **Custom dates** for
+  **From / Through** dates. Presets before this planner's start are unavailable;
+  overlapping periods begin at the captured starting balances.
+  These dates change only the view and can be shared in the URL;
   they never trim saved entries, change account balances, or record a payment.
   Projection ranges can extend up to two years. New transactions can be dated
   outside the current view, and recurring entries can continue without an end date.
@@ -185,8 +190,8 @@ additional schedule and savings-target columns.
   comparisons. Projections start with today's live values and remaining future flows;
   past-only ranges show history and live current balances without inventing past
   running balances. Unknown account values remain unavailable.
-  The table opens in its compact view: date, description and status, USD, PHP,
-  and running balances. Small text, tight rows, and narrower account columns
+  Without saved column choices, the table opens in its compact view: date,
+  description and status, USD, PHP, and running balances. Small text, tight rows, and narrower account columns
   keep more activity in view; the current row carries the latest-activity label.
   Account funds and credit card totals sit side by side,
   each with USD and PHP amounts arranged horizontally. Positive card totals are
@@ -197,8 +202,10 @@ additional schedule and savings-target columns.
   returns to the compact view. Under **Filters → Columns**, you can
   show or hide **USD** and **PHP** balance columns, find an account by name, currency,
   or type, and choose individual accounts. This section also has separate
-  **Checking**, **Savings**, and **Credit cards** controls. Currency and type choices
-  are saved in this browser; running totals and transaction rows stay the same.
+  **Checking**, **Savings**, and **Credit cards** controls. Individual accounts,
+  currency/type choices, and expanded/collapsed mode are saved in this browser
+  and restored after refresh. Missing or invalid preferences use compact running
+  balances. Running totals and transaction rows stay the same.
   Under **Totals**, turn **Running balance** off to remove that column and reclaim
   its width. This preference is saved in this browser and works in both compact
   and expanded views, including full screen.
@@ -225,7 +232,8 @@ additional schedule and savings-target columns.
   account, or choose **All accounts** to clear the account restriction. The account
   search narrows the available choices without changing your selections. **Transactions** groups
   status, inclusive dates, category, currency, and repeating or one-time activity within the
-  loaded timeline. Use **Timeline** to load a different date range, or **Clear filters** to
+  loaded timeline. Use the dates above the table (or **Timeline** in full screen)
+  to load a different date range, or **Clear filters** to
   reset rows while keeping account column choices. Calculated balances stay intact.
   **Reserves & planning notes**
   below the table contains statement, reserve, conversion, and matching evidence.

@@ -212,6 +212,47 @@ test("floating planner filters and expanded account columns persist across full 
   assert.doesNotMatch(body, /Coffee/);
 });
 
+test("inline timeline controls appear once above the table and move into the full-screen Timeline panel", () => {
+  const timeline = createElement("input", { type: "date", "aria-label": "Visible timeline dates", defaultValue: "2026-11-01" });
+  const get = harness({ rows: [row()], children: timeline, inlineTimeline: true });
+  let tree = get();
+  let html = renderToStaticMarkup(tree);
+  assert.equal((html.match(/aria-label="Visible timeline dates"/g) || []).length, 1);
+  assert.ok(html.indexOf('aria-label="Visible timeline dates"') < html.indexOf('class="fpt-table-actions"'));
+  assert.equal(control(filterPanel(tree, "Timeline"), "Visible timeline dates"), undefined);
+  find(tree, (node) => node.type === "button" && node.props.className === "fpt-fullscreen-toggle").props.onClick();
+  tree = get();
+  html = renderToStaticMarkup(tree);
+  assert.equal((html.match(/aria-label="Visible timeline dates"/g) || []).length, 1);
+  assert.doesNotMatch(html, /class="fpt-inline-timeline"/);
+  assert.equal(control(filterPanel(tree, "Timeline"), "Visible timeline dates"), timeline);
+  button(tree, "Exit full screen").props.onClick();
+  tree = get();
+  assert.equal(control(find(tree, (node) => node.props?.className === "fpt-inline-timeline"), "Visible timeline dates"), timeline);
+});
+
+test("Choose dates closes the filter popup and focuses the visible timeline controls", () => {
+  const get = harness({ rows: [row()], inlineTimeline: true,
+    children: createElement("input", { type: "date", "aria-label": "Visible timeline dates" }) });
+  const tools = (tree) => find(tree, (node) => node.type?.name === "FinancePlannerToolbar");
+  tools(get()).props.onToggleFilters();
+  filterTab(get(), "Timeline").props.onClick();
+  let focused = 0;
+  const scrolls = [];
+  get().props.ref.current = { querySelector(selector) {
+    assert.equal(selector, ".fpt-inline-timeline");
+    return { scrollIntoView(options) { scrolls.push(options); }, querySelector(controlSelector) {
+      assert.equal(controlSelector, "button, select, input, summary");
+      return { focus() { focused++; } };
+    } };
+  } };
+  assert.equal(tools(get()).props.filtersOpen, true);
+  button(get(), "Choose dates").props.onClick();
+  assert.equal(tools(get()).props.filtersOpen, false);
+  assert.deepEqual(scrolls, [{ block: "nearest", behavior: "smooth" }]);
+  assert.equal(focused, 1);
+});
+
 test("organized filter sections retain transaction, column and timeline state when switching or reopening", () => {
   const timeline = createElement("input", { type: "date", "aria-label": "Timeline draft", defaultValue: "2026-11-01" });
   const rows = [row({ id: "usd" }), row({ id: "php", currency: "PHP", accountId: 34, usd: 0, php: -25 })];
@@ -684,17 +725,18 @@ test("currency column preferences persist with type choices and restore safely f
     assert.deepEqual(writes, []);
     assert.equal(control(get.render(), "Show USD balance columns").props.checked, false);
     assert.equal(control(get.render(), "Show PHP balance columns").props.checked, true, "Invalid saved values use a visible default");
-    button(get.render(), "Expand accounts").props.onClick();
     assert.deepEqual(accountColumns(renderToStaticMarkup(get.render())), ["34", "37"]);
     control(get.render(), "Show PHP balance columns").props.onChange({ target: { checked: false } });
     get.render();
-    assert.deepEqual(JSON.parse(values.get(key)), { checking: false, savings: true, credit: true, currencies: { USD: false, PHP: false }, runningBalance: true });
+    assert.deepEqual(JSON.parse(values.get(key)), { checking: false, savings: true, credit: true,
+      currencies: { USD: false, PHP: false }, runningBalance: true, hiddenAccountIds: [], accountsExpanded: true });
     const remount = effectHarness({ rows: [row()] });
     remount.render(); remount.render();
     for (const currency of ["USD", "PHP"]) assert.equal(control(remount.render(), `Show ${currency} balance columns`).props.checked, false);
     button(remount.render(), "Show all accounts").props.onClick();
     remount.render();
-    assert.deepEqual(JSON.parse(values.get(key)), { checking: true, savings: true, credit: true, currencies: { USD: true, PHP: true }, runningBalance: true });
+    assert.deepEqual(JSON.parse(values.get(key)), { checking: true, savings: true, credit: true,
+      currencies: { USD: true, PHP: true }, runningBalance: true, hiddenAccountIds: [], accountsExpanded: true });
   } finally { globalThis.window = originalWindow; }
 });
 
@@ -714,8 +756,6 @@ test("saved account column preferences load without being overwritten and surviv
     let tree = get.render();
     assert.equal(values.get(key), initial);
     assert.deepEqual(writes, [], "mounting cannot overwrite preferences with initial defaults");
-    button(tree, "Expand accounts").props.onClick();
-    tree = get.render();
     assert.equal(accountTypeCheckbox(tree, "Checking").props.checked, false);
     assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["34", "37"]);
     accountTypeCheckbox(tree, "Savings").props.onChange({ target: { checked: false } });
@@ -725,14 +765,112 @@ test("saved account column preferences load without being overwritten and surviv
     const remount = effectHarness({ rows });
     remount.render();
     tree = remount.render();
-    button(tree, "Expand accounts").props.onClick();
-    tree = remount.render();
     assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["37"]);
     assert.equal(accountTypeCheckbox(tree, "Checking").props.checked, false);
     assert.equal(accountTypeCheckbox(tree, "Savings").props.checked, false);
     assert.equal(accountTypeCheckbox(tree, "Credit cards").props.checked, true);
     assert.deepEqual(runningValues(renderToStaticMarkup(tree), "Credit cards"), { USD: "$0.00", PHP: "₱600.00" });
     assert.deepEqual(rows, before);
+  } finally { globalThis.window = originalWindow; }
+});
+
+test("individual account columns and the complete selected view survive a page remount", () => {
+  const key = "finance:planner:account-columns:v1";
+  const values = new Map();
+  const originalWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: (name) => values.get(name) ?? null,
+    setItem(name, value) { values.set(name, value); } } };
+  const rows = [row()];
+  const before = structuredClone({ rows, accounts });
+  try {
+    const get = effectHarness({ rows });
+    get.render(); get.render();
+    button(get.render(), "Expand accounts").props.onClick();
+    get.render();
+    control(get.render(), "Show Daily checking · ••1234 balance column").props.onChange({ target: { checked: false } });
+    get.render();
+    control(get.render(), "Show RCBC JCB balance column").props.onChange({ target: { checked: false } });
+    get.render();
+    control(get.render(), "Show USD balance columns").props.onChange({ target: { checked: false } });
+    get.render();
+    control(get.render(), "Show running balance column").props.onChange({ target: { checked: false } });
+    get.render();
+    assert.deepEqual(JSON.parse(values.get(key)).hiddenAccountIds, ["1", "37"]);
+    const remount = effectHarness({ rows });
+    remount.render();
+    const restored = remount.render();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(restored)), ["34"]);
+    assert.ok(button(restored, "Collapse accounts"));
+    assert.equal(control(restored, "Show USD balance columns").props.checked, false);
+    assert.equal(control(restored, "Show running balance column").props.checked, false);
+    assert.doesNotMatch(renderToStaticMarkup(restored), /<td class="fpt-projection"/);
+    assert.deepEqual({ rows, accounts }, before, "column preferences cannot change finance data");
+    button(restored, "Show all accounts").props.onClick();
+    remount.render();
+    assert.deepEqual(JSON.parse(values.get(key)).hiddenAccountIds, []);
+    const reset = effectHarness({ rows });
+    reset.render();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(reset.render())), ["1", "34", "37"]);
+  } finally { globalThis.window = originalWindow; }
+});
+
+test("expanding and collapsing the running-balance default persist independently of account filters", () => {
+  const key = "finance:planner:account-columns:v1";
+  const values = new Map();
+  const originalWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem: (name) => values.get(name) ?? null,
+    setItem(name, value) { values.set(name, value); } } };
+  try {
+    const get = effectHarness({ rows: [row()] });
+    get.render();
+    let tree = get.render();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), []);
+    assert.equal(control(tree, "Show running balance column").props.checked, true);
+    assert.equal(values.has(key), false, "a fresh browser uses the compact default without overwriting storage");
+    button(tree, "Expand accounts").props.onClick();
+    const expanded = effectHarness({ rows: [row()] });
+    expanded.render();
+    tree = expanded.render();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["1", "34", "37"]);
+    button(tree, "Collapse accounts").props.onClick();
+    const collapsed = effectHarness({ rows: [row()] });
+    collapsed.render();
+    tree = collapsed.render();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), []);
+    assert.equal(control(tree, "Show running balance column").props.checked, true);
+    assert.deepEqual(runningValues(renderToStaticMarkup(tree), "Account funds"), { USD: "$175.00", PHP: "₱2,000.00" });
+  } finally { globalThis.window = originalWindow; }
+});
+
+test("restored individual columns validate saved identifiers and ignore removed accounts", () => {
+  const key = "finance:planner:account-columns:v1";
+  const originalWindow = globalThis.window;
+  globalThis.window = { localStorage: { getItem(name) { assert.equal(name, key); return JSON.stringify({
+    accountsExpanded: true, hiddenAccountIds: [1, "1", "37", "999", "bad", "0", -1, {}, true, "9007199254740992"],
+  }); }, setItem() { throw new Error("Mount must not rewrite saved preferences"); } } };
+  try {
+    const get = effectHarness({ rows: [row()] });
+    get.render();
+    const tree = get.render();
+    assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), ["34"]);
+    assert.equal(control(tree, "Show running balance column").props.checked, true);
+    assert.equal(control(tree, "Show Daily checking · ••1234 balance column").props.checked, false);
+    assert.doesNotMatch(renderToStaticMarkup(tree), /data-account-id="999"/);
+  } finally { globalThis.window = originalWindow; }
+});
+
+test("empty or obsolete saved filters use the compact running-balance default", () => {
+  const originalWindow = globalThis.window;
+  try {
+    for (const value of [null, {}, { hiddenAccountIds: ["999"] }, { accountsExpanded: "true", hiddenAccountIds: ["bad", -1] }]) {
+      globalThis.window = { localStorage: { getItem: () => JSON.stringify(value), setItem() {} } };
+      const get = effectHarness({ rows: [row()] });
+      get.render();
+      const tree = get.render();
+      assert.deepEqual(accountColumns(renderToStaticMarkup(tree)), [], JSON.stringify(value));
+      assert.equal(control(tree, "Show running balance column").props.checked, true);
+      assert.ok(button(tree, "Expand accounts"));
+    }
   } finally { globalThis.window = originalWindow; }
 });
 
@@ -754,12 +892,13 @@ test("invalid or unavailable preference storage keeps account visibility control
       const get = effectHarness({ rows: [row()] });
       get.render();
       let tree = get.render();
-      button(tree, "Expand accounts").props.onClick();
+      assert.equal(writes, 0, "reading corrupt or blocked storage cannot write defaults");
+      const expand = button(tree, "Expand accounts");
+      if (expand) expand.props.onClick();
       tree = get.render();
       assert.equal(accountTypeCheckbox(tree, "Checking").props.checked, true, mode);
       assert.equal(accountTypeCheckbox(tree, "Savings").props.checked, mode !== "partial booleans", mode);
       assert.equal(accountTypeCheckbox(tree, "Credit cards").props.checked, true, mode);
-      assert.equal(writes, 0, "reading corrupt or blocked storage cannot write defaults");
       accountTypeCheckbox(tree, "Credit cards").props.onChange({ target: { checked: false } });
       tree = get.render();
       assert.equal(accountTypeCheckbox(tree, "Credit cards").props.checked, false, mode);

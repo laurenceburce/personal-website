@@ -1423,6 +1423,24 @@ export default function FinanceAppClient({
     );
   }
 
+  const referenceRate = <>
+    <div className="fp-rate-bar">
+      <div>
+        <span className={`fp-live-dot ${state.exchangeRate.stale ? "fp-stale" : ""}`} />
+        <strong>1 USD = {rateMoney(rate)}</strong>
+        <span>{state.exchangeRate.stale ? "Fallback reference rate" : "Latest reference rate"}
+          {state.exchangeRate.date ? ` · ${formatDate(state.exchangeRate.date)}` : ""}
+        </span>
+      </div>
+      <Button variant="text" icon="refresh" disabled={refreshing} onClick={() => refreshRate()}>
+        {refreshing ? "Refreshing…" : "Refresh rate"}
+      </Button>
+    </div>
+    {state.exchangeRate.stale && <p className="fp-rate-warning">
+      {state.exchangeRate.error || "The rate provider is unavailable. Conversions use the last available rate."}
+    </p>}
+  </>;
+
   return (
     <div className="fp-app" data-view={tab}>
       <a className="fp-skip-link" href="#finance-main">Skip to main content</a>
@@ -1536,7 +1554,7 @@ export default function FinanceAppClient({
           </div>
         </header>
         <main className="fp-content" id="finance-main" tabIndex={-1}>
-          <div className="fp-page-heading">
+          {tab !== "plans" && <div className="fp-page-heading">
             <div>
               <p className="fp-eyebrow">{tab === "plans" || tab === "spending" || tab === "bills" ? "PLAN WITH CONFIDENCE" : "YOUR PERSONAL WORKSPACE"}</p>
               <h1>{pageCopy[0]}</h1>
@@ -1559,7 +1577,7 @@ export default function FinanceAppClient({
                 <Icon name={activeNav.icon} size={28} />
               </span>
             )}
-          </div>
+          </div>}
           {!state.configured && (
             <div className="fp-alert fp-alert-warning" role="status">
               <strong>Storage isn’t connected yet.</strong>{" "}
@@ -1576,36 +1594,7 @@ export default function FinanceAppClient({
               </Button>
             </div>
           )}
-          <div className="fp-rate-bar">
-            <div>
-              <span
-                className={`fp-live-dot ${state.exchangeRate.stale ? "fp-stale" : ""}`}
-              />
-              <strong>1 USD = {rateMoney(rate)}</strong>
-              <span>
-                {state.exchangeRate.stale
-                  ? "Fallback reference rate"
-                  : "Latest reference rate"}
-                {state.exchangeRate.date
-                  ? ` · ${formatDate(state.exchangeRate.date)}`
-                  : ""}
-              </span>
-            </div>
-            <Button
-              variant="text"
-              icon="refresh"
-              disabled={refreshing}
-              onClick={() => refreshRate()}
-            >
-              {refreshing ? "Refreshing…" : "Refresh rate"}
-            </Button>
-          </div>
-          {state.exchangeRate.stale && (
-            <p className="fp-rate-warning">
-              {state.exchangeRate.error ||
-                "The rate provider is unavailable. Conversions use the last available rate."}
-            </p>
-          )}
+          {tab !== "plans" && referenceRate}
 
           {["home", "transactions", "accounts"].includes(tab) && (
             <>
@@ -2071,6 +2060,25 @@ export default function FinanceAppClient({
 
           {tab === "plans" && (
             <section className="fp-live-workspace" aria-label="Live planner">
+              <section className="fp-card fp-live-transactions" aria-label="Planner transactions">
+                <div className="fp-live-section-heading">
+                  <div><h1>{pageCopy[0]}</h1><p>Transactions & payments · Planned rows show estimates.</p></div>
+                </div>
+                {planWaitingForRecords && <div className="fp-loading-state" role="status">{planActivityError
+                  ? "Refresh transactions to show balances for the current date." : "Loading transactions for these dates…"}</div>}
+                <Ledger today={today} plan={plan} accounts={accounts} rows={planWaitingForRecords ? [] : visiblePlanRows}
+                  viewKey={`${plannerRange.startDate}:${plannerRange.endDate}`}
+                  loading={planWaitingForRecords || planActivityLoading} inlineTimeline
+                  onAddTransaction={() => open({ type: "entry" })} addTransactionDisabled={!state.configured}
+                  busy={busy} onToggleComplete={togglePlanCompletion} onRecord={recordScheduledRow}
+                  onEditOccurrence={(row) => open({ type: "occurrence", row, planId: plan.id })}
+                  onResetOccurrence={resetPlanOccurrence}
+                  onMoveRow={movePlanRow}
+                  onEdit={(entry) => open({ type: "entry", entry })}
+                  onDelete={(row) => open({ type: "deleteEntry", row })}>
+                  <FinancePlannerRange compact range={plannerRange} today={today} minDate={plannerStartDate} onChange={changePlannerRange} loading={planActivityLoading} />
+                </Ledger>
+              </section>
               <div className="fp-live-toolbar">
                 <div className="fp-live-sync" role="status">
                   <span className={`fp-live-dot${bankRefreshing ? " fp-live-dot-busy" : ""}`} />
@@ -2094,25 +2102,7 @@ export default function FinanceAppClient({
               {planRecordsMatch && planActivity?.warning && !planActivityError && <div className="fp-alert fp-alert-warning" role="status">{planActivity.warning}</div>}
               {planRecordsMatch && planActivity?.matchingWarning && !planActivityError && <div className="fp-alert fp-alert-warning" role="status">{planActivity.matchingWarning}</div>}
               <FinancePlannerAnalytics analytics={plannerAnalytics} loading={planWaitingForRecords || planActivityLoading} onReviewAccounts={() => navigate("accounts")} />
-              <section className="fp-card fp-live-transactions" aria-label="Planner transactions">
-                <div className="fp-live-section-heading">
-                  <div><h2>Transactions & payments</h2><p>{formatDate(plannerRange.startDate, { year: "numeric" })} – {formatDate(plannerRange.endDate, { year: "numeric" })} · Planned rows show estimates.</p></div>
-                </div>
-                {planWaitingForRecords && <div className="fp-loading-state" role="status">{planActivityError
-                  ? "Refresh transactions to show balances for the current date." : "Loading transactions for these dates…"}</div>}
-                <Ledger today={today} plan={plan} accounts={accounts} rows={planWaitingForRecords ? [] : visiblePlanRows}
-                  viewKey={`${plannerRange.startDate}:${plannerRange.endDate}`}
-                  loading={planWaitingForRecords || planActivityLoading}
-                  onAddTransaction={() => open({ type: "entry" })} addTransactionDisabled={!state.configured}
-                  busy={busy} onToggleComplete={togglePlanCompletion} onRecord={recordScheduledRow}
-                  onEditOccurrence={(row) => open({ type: "occurrence", row, planId: plan.id })}
-                  onResetOccurrence={resetPlanOccurrence}
-                  onMoveRow={movePlanRow}
-                  onEdit={(entry) => open({ type: "entry", entry })}
-                  onDelete={(row) => open({ type: "deleteEntry", row })}>
-                  <FinancePlannerRange range={plannerRange} today={today} minDate={plannerStartDate} onChange={changePlannerRange} loading={planActivityLoading} />
-                </Ledger>
-              </section>
+              <div className="fp-live-reference-rate">{referenceRate}</div>
               <div className="fp-live-support">
                 {recurringEntries.length > 0 && <details className="fp-plan-recurring-entries">
                   <summary>Repeating transactions <span>{recurringEntries.length}</span></summary>

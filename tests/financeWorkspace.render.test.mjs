@@ -2819,6 +2819,30 @@ test("recording part of a live card payment retains the future balance target", 
 
 
 
+test("live planner opens with its table before balances, sync controls and reference rates", () => {
+  const base = fixture("plans", 0).snapshot.document.plans[0];
+  const html = render("plans", 0, { bills: [], plans: [{ ...base, entries: [
+    { id: "test-expense", date: "2026-11-04", description: "Test expense", kind: "expense", amount: 5, currency: "USD" },
+  ] }] });
+  const main = html.slice(html.indexOf('<main class="fp-content"'));
+  const transactions = main.indexOf('class="fp-card fp-live-transactions"');
+  assert.ok(transactions >= 0);
+  assert.ok(main.indexOf('class="fp-live-workspace"') < transactions);
+  assert.ok(transactions < main.indexOf('class="fp-live-toolbar"'));
+  assert.ok(transactions < main.indexOf('aria-label="Current and projected balances"'));
+  assert.ok(transactions < main.indexOf('class="fp-rate-bar"'));
+  assert.doesNotMatch(main.slice(0, transactions), /fp-page-heading|fp-rate-bar|fpla-analytics/);
+  assert.equal((main.match(/<h1>/g) || []).length, 1, "the table heading remains the page heading");
+  assert.match(main, /<h1>Your live planner<\/h1>/);
+  const inline = main.indexOf('class="fpt-inline-timeline"');
+  assert.ok(inline > transactions && inline < main.indexOf('class="fpt-table-wrap"'));
+  assert.equal((main.match(/aria-label="Planner date range"/g) || []).length, 1,
+    "date controls appear once, directly beside the table");
+  const otherView = render("bills", 0, { bills: [] });
+  assert.match(otherView, /class="fp-page-heading"/);
+  assert.equal((otherView.match(/class="fp-rate-bar"/g) || []).length, 1);
+});
+
 test("an empty workspace opens one continuous live planner without a creation step", () => {
   const props = fixture("plans", 0, { bills: [], plans: [] });
   const renderWorkspace = workspaceHarness(props);

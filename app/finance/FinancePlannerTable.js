@@ -278,7 +278,7 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
 /** Display filters never alter stored entries, row order, or projected balances. */
 export default function FinancePlannerTable({
   plan, rows = [], accounts = [], today = localDate(), busy = false, loading = false,
-  viewKey, children, onAddTransaction, addTransactionDisabled = false,
+  viewKey, children, inlineTimeline = false, onAddTransaction, addTransactionDisabled = false,
   onEdit, onDelete, onEditOccurrence, onResetOccurrence, onToggleComplete, onRecord, onMoveRow,
 }) {
   const [filters, setFilters] = useState(DEFAULT_PLANNER_FILTERS);
@@ -366,11 +366,22 @@ export default function FinancePlannerTable({
     try {
       const saved = JSON.parse(window.localStorage.getItem(ACCOUNT_COLUMN_STORAGE_KEY));
       if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
-      setVisibleAccountTypes(Object.fromEntries(ACCOUNT_COLUMN_TYPES.map(([type]) =>
-        [type, typeof saved[type] === "boolean" ? saved[type] : true])));
-      setVisibleAccountCurrencies(Object.fromEntries(["USD", "PHP"].map((currency) =>
-        [currency, typeof saved.currencies?.[currency] === "boolean" ? saved.currencies[currency] : true])));
+      const types = Object.fromEntries(ACCOUNT_COLUMN_TYPES.map(([type]) =>
+        [type, typeof saved[type] === "boolean" ? saved[type] : true]));
+      const currencies = Object.fromEntries(["USD", "PHP"].map((currency) =>
+        [currency, typeof saved.currencies?.[currency] === "boolean" ? saved.currencies[currency] : true]));
+      const hidden = Array.isArray(saved.hiddenAccountIds) ? [...new Set(saved.hiddenAccountIds
+        .filter((id) => ["string", "number"].includes(typeof id) && /^[1-9]\d*$/.test(String(id)) &&
+          Number.isSafeInteger(Number(id))).map(String))].slice(0, 1000) : [];
+      setVisibleAccountTypes(types);
+      setVisibleAccountCurrencies(currencies);
+      setHiddenAccountIds(hidden);
       setShowRunningBalance(typeof saved.runningBalance === "boolean" ? saved.runningBalance : true);
+      // Older saved filters predate the expanded-state setting. Reveal those
+      // selections, while browsers without saved filters keep running totals.
+      setAccountsExpanded(typeof saved.accountsExpanded === "boolean" ? saved.accountsExpanded
+        : hidden.some((id) => allAccountColumns.some((account) => String(account.id) === id)) ||
+          Object.values(types).includes(false) || Object.values(currencies).includes(false));
     } catch { /* Storage is optional; every account type remains visible by default. */ }
   }, []);
   useEffect(() => {
@@ -410,10 +421,13 @@ export default function FinancePlannerTable({
   };
   const toggleAccountColumns = () => {
     captureColumnAnchor();
-    setAccountsExpanded((value) => !value);
+    setAccountsExpanded(!accountsExpanded);
+    saveColumnPreferences(visibleAccountTypes, visibleAccountCurrencies, showRunningBalance, hiddenAccountIds, !accountsExpanded);
   };
-  const saveColumnPreferences = (types, currencies, runningBalance = showRunningBalance) => {
-    try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify({ ...types, currencies, runningBalance })); }
+  const saveColumnPreferences = (types, currencies, runningBalance = showRunningBalance,
+    hidden = hiddenAccountIds, accountsExpandedValue = accountsExpanded) => {
+    try { window.localStorage.setItem(ACCOUNT_COLUMN_STORAGE_KEY, JSON.stringify({ ...types, currencies, runningBalance,
+      hiddenAccountIds: hidden, accountsExpanded: accountsExpandedValue })); }
     catch { /* Keep column controls usable when browser storage is unavailable. */ }
   };
   const changeAccountTypeVisibility = (type, checked) => {
@@ -421,14 +435,14 @@ export default function FinancePlannerTable({
     const next = { ...visibleAccountTypes, [type]: checked };
     setVisibleAccountTypes(next);
     setAccountsExpanded(true);
-    saveColumnPreferences(next, visibleAccountCurrencies);
+    saveColumnPreferences(next, visibleAccountCurrencies, showRunningBalance, hiddenAccountIds, true);
   };
   const changeAccountCurrencyVisibility = (currency, checked) => {
     captureColumnAnchor();
     const next = { ...visibleAccountCurrencies, [currency]: checked };
     setVisibleAccountCurrencies(next);
     setAccountsExpanded(true);
-    saveColumnPreferences(visibleAccountTypes, next);
+    saveColumnPreferences(visibleAccountTypes, next, showRunningBalance, hiddenAccountIds, true);
   };
   const changeRunningBalanceVisibility = (checked) => {
     captureColumnAnchor();
@@ -446,9 +460,9 @@ export default function FinancePlannerTable({
     if (nextTypes !== visibleAccountTypes || nextCurrencies !== visibleAccountCurrencies) {
       setVisibleAccountTypes(nextTypes);
       setVisibleAccountCurrencies(nextCurrencies);
-      saveColumnPreferences(nextTypes, nextCurrencies);
     }
     setAccountsExpanded(true);
+    saveColumnPreferences(nextTypes, nextCurrencies, showRunningBalance, hidden, true);
   };
   const jumpToCurrent = () => { clear(); setJumpRequest((request) => request + 1); };
   const chooseFilterSection = (id, event) => {
@@ -485,6 +499,7 @@ export default function FinancePlannerTable({
           onClick={resetZoom}>Reset</button>
       </div>
     </header>}
+    {inlineTimeline && !fullscreen && <div className="fpt-inline-timeline">{children}</div>}
     <div className="fpt-table-actions" hidden={fullscreen}>
       <span className="fpt-count" aria-live="polite">{transactionCount}{filtered ? ` of ${totalTransactionCount}` : ""} {transactionCount === 1 ? "transaction" : "transactions"}</span>
       {filtered && <button type="button" className="fpt-more-filters" onClick={() => setFiltersOpen(true)}>
@@ -662,13 +677,21 @@ export default function FinancePlannerTable({
         <button type="button" className="fpt-column-reset" disabled={loading || !allAccountColumns.length} onClick={() => {
           captureColumnAnchor(); setHiddenAccountIds([]); setVisibleAccountTypes(defaultAccountColumns());
           setVisibleAccountCurrencies(defaultAccountCurrencies()); setColumnSearch(""); setAccountsExpanded(true);
-          saveColumnPreferences(defaultAccountColumns(), defaultAccountCurrencies());
+          saveColumnPreferences(defaultAccountColumns(), defaultAccountCurrencies(), showRunningBalance, [], true);
         }}>Show all accounts</button>
         <p className="fpt-filter-hint">Running totals include all accounts.</p>
       </section>
       <section className="fpt-filter-section fpt-timeline-section" role="tabpanel" id={`${tableId}-timeline-panel`}
         aria-labelledby={`${tableId}-timeline-tab`} hidden={filterSection !== "timeline"}>
-        {children}
+        {inlineTimeline && !fullscreen ? <>
+          <p className="fpt-filter-hint">Choose a preset or custom dates above the table.</p>
+          <button type="button" className="fpt-jump-current" onClick={() => {
+            setFiltersOpen(false);
+            const timeline = panelRef.current?.querySelector(".fpt-inline-timeline");
+            timeline?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            timeline?.querySelector("button, select, input, summary")?.focus();
+          }}>Choose dates</button>
+        </> : children}
       </section>
     </FinancePlannerToolbar>
     {hasMovableRows && <p className="fpt-order-hint">{filtered

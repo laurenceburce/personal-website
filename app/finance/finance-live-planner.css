@@ -11,7 +11,20 @@
 .fp-live-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 11px; background: #f1f5f9; }
 .fp-live-presets button { min-height: 40px; padding: 9px 12px; border: 1px solid transparent; background: transparent; border-radius: 8px; font: inherit; font-size: 14px; color: #526175; cursor: pointer; }
 .fp-live-presets button:hover { background: #e9eef3; }
+.fp-live-presets button:disabled { opacity: .45; cursor: default; }
+.fp-live-presets button:disabled:hover { background: transparent; }
 .fp-live-presets button[aria-pressed="true"] { color: #126b4b; border-color: #d8e7df; background: #fff; font-weight: 650; box-shadow: 0 1px 3px #0f172a08; }
+.fp-live-custom-dates > summary { width: fit-content; color: #167653; font-size: 13px; font-weight: 600; cursor: pointer; padding: 7px 0; }
+.fp-live-range-compact { padding: 10px 12px; border-radius: 10px; margin-bottom: 10px; background: #f8fafc; }
+.fp-live-range-compact .fp-live-range-heading { gap: 10px; margin-bottom: 0; }
+.fp-app .fp-live-range-compact h2 { display: none; }
+.fp-live-range-compact .fp-live-range-heading p { margin: 0 !important; font-size: 13px; }
+.fp-live-preset-select { display: flex; align-items: center; gap: 8px; color: #475569; font-size: 13px; }
+.fp-live-preset-select select { min-height: 36px; max-width: 100%; padding: 6px 28px 6px 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #334155; font: inherit; }
+.fp-live-preset-select select:focus-visible, .fp-live-custom-dates > summary:focus-visible { outline: 2px solid #167653; outline-offset: 3px; }
+.fp-live-range-compact .fp-live-date-form { padding-top: 10px; gap: 10px; }
+.fp-live-range-compact .fp-inline-note { margin-top: 4px; font-size: 11px; line-height: 1.4; }
+.fp-live-range-updating { color: #64748b; font-size: 12px; }
 .fp-live-date-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; padding-top: 20px; border-top: 1px solid #edf1f5; }
 .fp-live-custom-label { flex: 0 0 100%; color: #475569; font-size: 14px; font-weight: 650; }
 .fp-live-date-form label { display: grid; gap: 7px; min-width: 0; }
@@ -21,12 +34,14 @@
 .fp-live-date-form small { flex-basis: 100%; color: #64748b; font-size: 13px; line-height: 1.7; }
 .fp-live-date-arrow { align-self: flex-end; line-height: 44px; color: #94a3b8; }
 .fp-app .fp-live-range-error { margin-top: 12px; color: #b44136; font-size: 14px; }
-.fp-app .fp-live-transactions { padding: 26px; border-radius: 18px; min-width: 0; }
-.fp-live-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.fp-app .fp-live-transactions { padding: 18px; border-radius: 18px; min-width: 0; }
+.fp-live-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.fp-live-section-heading h1 { margin: 0; color: #1e293b; font-size: 22px; line-height: 1.2; letter-spacing: -.4px; }
 .fp-live-section-heading h2 { color: #1e293b; font-size: 20px; letter-spacing: -.4px; }
 .fp-live-section-heading p { margin-top: 6px !important; font-size: 14px; color: #64748b; }
 .fp-live-section-heading > span { color: #64748b; font-size: 13px; white-space: nowrap; }
 .fp-live-support { display: grid; gap: 14px; }
+.fp-live-reference-rate .fp-rate-bar { margin: 0; }
 .fp-live-support details { border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 22px; background: #fff; }
 .fp-live-support summary { color: #475569; font-size: 14px; font-weight: 600; cursor: pointer; }
 .fp-live-support details[open] > summary { margin-bottom: 18px; }
@@ -40,6 +55,11 @@
   .fp-live-range-heading { gap: 18px; }
   .fp-live-presets { width: 100%; }
   .fp-live-presets button { flex: 1 1 calc(50% - 6px); min-height: 44px; }
+  .fp-live-range-compact { padding: 10px; }
+  .fp-live-range-compact .fp-live-range-heading { gap: 6px; }
+  .fp-live-preset-select { flex: 1 1 100%; }
+  .fp-live-preset-select select { flex: 1; min-height: 44px; font-size: 16px; }
+  .fp-live-range-compact .fp-live-custom-dates > summary { min-height: 30px; display: flex; align-items: center; }
   .fp-live-date-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
   .fp-live-custom-label { grid-column: 1/-1; }
   .fp-live-date-form input { width: 100%; font-size: 16px; }
