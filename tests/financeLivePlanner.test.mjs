@@ -1124,6 +1124,34 @@ test("multi-day transfer receipts retain actual dates and snapshot after the fin
   assert.deepEqual(incomplete[1].accountBalanceSnapshot.map((item) => item.balance), [null, null]);
 });
 
+test("an earlier conversion credit stays ahead of spending when its funding debit posts on a later date", () => {
+  const accounts = [account(1, "checking", 308.26), account(34, "savings", 10646.06, "PHP")];
+  const history = [
+    { id: 34884, date: "2026-12-04", accountId: 34, kind: "income", amount: 31540, currency: "PHP" },
+    { id: 34888, date: "2026-12-04", accountId: 34, kind: "expense", amount: 20000, currency: "PHP" },
+    { id: 57036, date: "2026-12-05", accountId: 34, kind: "expense", amount: 8000, currency: "PHP" },
+    { id: 74658, date: "2026-12-07", accountId: 34, kind: "expense", amount: 2393.94, currency: "PHP" },
+    { id: 97365, date: "2026-12-07", accountId: 1, kind: "expense", amount: 500, currency: "USD" },
+  ];
+  const rows = [
+    { id: "transaction:34888", date: "2026-12-04", source: "transaction", transactionId: 34888, completed: true },
+    { id: "transaction:57036", date: "2026-12-05", source: "transaction", transactionId: 57036, completed: true },
+    { id: "entry:conversion", date: "2026-12-07", kind: "conversion", source: "manual", completed: true,
+      completionSource: "transaction", matchedTransactionIds: [34884, 97365] },
+    { id: "transaction:74658", date: "2026-12-07", source: "transaction", transactionId: 74658, completed: true },
+  ];
+  const input = { accounts, rows, today: "2026-12-12", historyTransactions: history,
+    historyFrom: "2026-12-01", historyThrough: "2026-12-12", historyComplete: true };
+  const before = structuredClone(input);
+  const result = withLivePlannerAccountSnapshots(input);
+  const values = (snapshots) => snapshots.map((row) => row.accountBalanceSnapshot.map((account) => account.balance));
+  assert.deepEqual(values(result), [[808.26, 21040], [808.26, 13040], [308.26, 13040], [308.26, 10646.06]]);
+  assert.deepEqual(values(withLivePlannerAccountSnapshots({ ...input, rows: rows.slice(0, 2) })), values(result).slice(0, 2),
+    "showing the later conversion cannot move its earlier receipt behind the spending it funded");
+  assert.deepEqual(values(withLivePlannerAccountSnapshots({ ...input, rows: rows.slice(1) })), values(result).slice(1));
+  assert.deepEqual(input, before, "reconstruction preserves actual ledger dates and balances");
+});
+
 test("rows claiming the same receipt stay unavailable without replaying shared history twice", () => {
   const date = "2026-11-20";
   const accounts = [account(1, "checking", 75)];

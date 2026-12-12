@@ -237,7 +237,8 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   }
   const savedEvents = [...grouped.values()].sort(compareRecorded);
   const logicalByDate = new Map();
-  for (const event of savedEvents) if (event.owner) {
+  const followsPlannerOrder = (event) => event.owner && event.owner.row.date === event.date;
+  for (const event of savedEvents) if (followsPlannerOrder(event)) {
     const logical = logicalByDate.get(event.date) || [];
     logical.push(event);
     logicalByDate.set(event.date, logical);
@@ -247,7 +248,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   // Posting IDs reflect write order, so use planner order in the represented slots.
   // Hidden history keeps its saved slot; cross-date transfer legs keep their actual dates.
   const events = savedEvents.map((event) => {
-    if (!event.owner) return event;
+    if (!followsPlannerOrder(event)) return event;
     const index = dayCursors.get(event.date) || 0;
     dayCursors.set(event.date, index + 1);
     return logicalByDate.get(event.date)[index];

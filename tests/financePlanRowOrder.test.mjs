@@ -36,3 +36,19 @@ test("saved same-day ranks preserve chronology, opening position, stable default
   assert.deepEqual({ rows, plan }, before);
   assert.ok(orderPlanRows(rows, plan).every((row) => rows.includes(row)));
 });
+
+test("same-day transfers fund withdrawals by default while saved order remains authoritative", () => {
+  const date = "2026-12-07";
+  const rows = [
+    { id: "withdrawal", date, kind: "expense" },
+    { id: "income", date, kind: "income" },
+    { id: "conversion", date, kind: "conversion" },
+    { id: "reserve", date, source: "reserve" },
+    { id: "allocation", date, source: "allocation" },
+    { id: "transaction-pair:1:2", date, kind: "transfer", source: "transaction", recordedTransactions: [{ id: 1 }, { id: 2 }] },
+  ];
+  assert.deepEqual(orderPlanRows(rows).map((row) => row.id),
+    ["income", "conversion", "transaction-pair:1:2", "reserve", "allocation", "withdrawal"]);
+  const plan = { rowOrder: [{ date, rowIds: ["withdrawal", "transaction-pair:1:2", "income", "conversion", "reserve", "allocation"] }] };
+  assert.deepEqual(orderPlanRows(rows, plan).map((row) => row.id), plan.rowOrder[0].rowIds);
+});

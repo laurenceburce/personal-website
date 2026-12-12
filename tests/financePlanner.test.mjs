@@ -1849,6 +1849,99 @@ function pendingCardPurchaseFixture() {
       merchant: "OPENAI *CHATGPT", provider: "plaid", pending: true } };
 }
 
+function postedCebuPurchaseFixture() {
+  const today = "2026-12-12";
+  const document = { salary: {}, bills: [], allocations: [] };
+  const accounts = [{ id: 1, type: "checking", currency: "USD", nativeCurrentBalance: 1000 },
+    { id: 32, name: "Venture X", type: "credit", currency: "USD", nativeCurrentBalance: 660.68, isLinked: true }];
+  const plan = { id: "live", continuous: true, startDate: "2026-12-01", endDate: "2026-12-20", balanceMode: "live",
+    includeIncome: false, includeTransactions: true, includeAnnualReserve: false, includeAllocations: false,
+    entries: [{ id: "cebu", date: "2026-12-07", description: "CEBU AIR INC", kind: "expense", amount: 660.86,
+      currency: "USD", accountId: 32 },
+    { id: "pay", date: "2026-12-15", description: "Pay card", kind: "transfer", amountMode: "cardBalance", amount: 0,
+      currency: "USD", fromAccountId: 1, toAccountId: 32 }] };
+  const posted = { id: 98213, date: "2026-12-09", merchant: "Cebu Air Inc", amount: 660.68, currency: "USD",
+    accountId: 32, kind: "expense", provider: "plaid", pending: false };
+  return { today, document, accounts, plan, posted };
+}
+
+test("a uniquely posted custom card purchase replaces its earlier estimate at the final bank amount", () => {
+  const fixture = postedCebuPurchaseFixture();
+  const { document, accounts, today, posted } = fixture;
+  const before = structuredClone(fixture);
+  for (const includeTransactions of [true, false]) {
+    const plan = { ...fixture.plan, includeTransactions };
+    const rows = buildPlanRows(plan, document, 63, { accounts, today, transactions: [posted] });
+    const purchase = rows.find((row) => row.completionKey === "entry:cebu");
+    assert.ok(purchase);
+    assert.equal(rows.filter((row) => row.completionKey === "entry:cebu").length, 1);
+    assert.equal(purchase.completed, true);
+    assert.equal(purchase.completionSource, "transaction");
+    assert.deepEqual(purchase.matchedTransactionIds, [98213]);
+    assert.equal(purchase.date, includeTransactions ? posted.date : "2026-12-07");
+    assert.equal(purchase.amount, 660.68);
+    assert.equal(purchase.scheduledAmount, 660.86);
+    assert.equal(purchase.amountDifference, -0.18);
+    assert.equal(rows.find((row) => row.entryId === "pay").amount, 660.68,
+      "the settled estimate cannot increase future card debt or leave a rounding remainder");
+  }
+  assert.deepEqual(fixture, before);
+});
+
+test("custom posted matching requires unique native bank evidence and bounded merchant-specific differences", () => {
+  const { plan, document, accounts, today, posted } = postedCebuPurchaseFixture();
+  const build = (transactions, chosen = plan) => buildPlanRows(chosen, document, 63, { accounts, today, transactions });
+  for (const patch of [{ accountId: 1 }, { currency: "PHP" }, { kind: "income" }, { amount: 655.85 },
+    { date: "2026-12-11" }, { merchant: "Unrelated airline" }, { provider: "" }, { pending: true },
+    { planId: "other", planRowId: "entry:other" }, { awaitingBankSync: true }]) {
+    const rows = build([{ ...posted, ...patch }]);
+    assert.equal(rows.find((row) => row.id === "entry:cebu")?.completed, false, JSON.stringify(patch));
+  }
+  const competing = { ...plan, entries: [...plan.entries, { ...plan.entries[0], id: "other-cebu" }] };
+  assert.ok(build([posted], competing).filter((row) => row.source === "manual" && row.kind === "expense")
+    .every((row) => !row.completed), "one bank purchase cannot settle two custom tasks");
+  assert.equal(build([posted, { ...posted, id: 98214 }]).find((row) => row.id === "entry:cebu").completed, false,
+    "two bank purchases cannot be chosen by feed order");
+  assert.equal(build([posted, { ...posted }]).find((row) => row.completionKey === "entry:cebu").completed, true,
+    "duplicate references to one transaction remain one receipt");
+  const generic = { ...plan, entries: [{ ...plan.entries[0], description: "Card purchase" }] };
+  assert.equal(build([{ ...posted, merchant: "Card purchase" }], generic).find((row) => row.id === "entry:cebu").completed, false);
+});
+
+test("a posted custom purchase outside the visible dates settles its task without a stale pending status", () => {
+  const { plan, document, accounts, today, posted } = postedCebuPurchaseFixture();
+  const chosen = { ...plan, endDate: "2026-12-07" };
+  const rows = buildPlanRows(chosen, document, 63, { accounts, today, transactions: [], matchingTransactions: [posted] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, "entry:cebu");
+  assert.equal(rows[0].completed, true);
+  assert.equal(rows[0].amount, 660.68);
+  assert.equal(rows[0].scheduledAmount, 660.86);
+  assert.deepEqual(rows[0].matchedTransactionIds, [98213]);
+  const pending = { ...posted, id: 98212, date: "2026-12-07", amount: 660.86, pending: true };
+  const full = buildPlanRows(plan, document, 63, { accounts, today, transactions: [pending, posted] });
+  const purchase = full.find((row) => row.completionKey === "entry:cebu");
+  assert.equal(purchase.completed, true);
+  assert.equal(purchase.bankPending, undefined);
+  assert.equal(full.filter((row) => row.completionKey === "entry:cebu").length, 1);
+});
+
+test("settled custom estimates retain their unique receipt ownership when another receipt has the final amount", () => {
+  const { plan, document, accounts, today, posted } = postedCebuPurchaseFixture();
+  const independent = { ...posted, id: 1, date: "2026-12-07", provider: "" };
+  for (const transactions of [[independent, posted], [posted, independent]]) {
+    const rows = buildPlanRows(plan, document, 63, { accounts, today, transactions });
+    assert.equal(rows.find((row) => row.completionKey === "entry:cebu").transactionId, posted.id,
+      "changing the estimate to its settled amount cannot give a second receipt ownership of the task");
+    assert.equal(rows.find((row) => row.transactionId === independent.id).matchedForecast, undefined);
+  }
+  const exact = { ...independent, amount: 660.86 };
+  const rows = buildPlanRows(plan, document, 63, { accounts, today, transactions: [posted, exact] });
+  assert.equal(rows.find((row) => row.completionKey === "entry:cebu").transactionId, exact.id,
+    "an existing exact manual receipt keeps priority over later approximate bank evidence");
+  assert.equal(rows.find((row) => row.transactionId === posted.id).matchedForecast, undefined);
+});
+
 test("a unique pending bank merchant explains an unsettled custom card row without creating a posted transaction", () => {
   const fixture = pendingCardPurchaseFixture();
   const { document, accounts, today, pending } = fixture;

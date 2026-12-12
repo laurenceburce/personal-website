@@ -15,7 +15,10 @@ export function getPlanRowOrderId(row = {}) {
   return candidates.find((candidate) => !transactionId(candidate)) || candidates[0] || null;
 }
 
-const defaultPriority = (row) => row.kind === "income" ? 0 : row.kind === "conversion" ? 1
+// Imported transfer pairs are assembled after their individual bank rows. Give
+// their funding the same default slot as conversions, before same-day costs.
+const defaultPriority = (row) => row.kind === "income" ? 0 : row.kind === "conversion" ||
+  (row.kind === "transfer" && row.source === "transaction" && row.recordedTransactions?.length > 1) ? 1
   : row.source === "reserve" ? 2 : row.source === "allocation" ? 3 : 4;
 
 /** Saved same-day ranks override the default; unlisted ties retain input order. */

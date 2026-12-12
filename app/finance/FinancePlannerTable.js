@@ -816,7 +816,7 @@ export default function FinancePlannerTable({
               {row.bankPendingRemoved && <small className="fpt-pending-evidence">The bank removed its pending charge. Review this entry before recording it.</small>}
               {!bankFeedCatchingUp(row) && <PendingCardFundingDetails row={row} accounts={accounts}/>}
               {Number.isFinite(row.amountDifference) && Number.isFinite(row.scheduledAmount) && Math.abs(row.amountDifference) > 0.01 &&
-                <small className="fpt-pending-evidence">Bill estimate {money(row.scheduledAmount, row.currency)} · Bank amount {money(row.amount, row.currency)}</small>}
+                <small className="fpt-pending-evidence">{row.source === "manual" || row.scheduledSource === "manual" ? "Planned amount" : "Bill estimate"} {money(row.scheduledAmount, row.currency)} · Bank amount {money(row.amount, row.currency)}</small>}
               <CardPaymentDetails row={row}/>
               {!row.isOpeningBalance && currentRow && <span className="fpt-today-tag">{isToday ? "Latest today" : row.date < today ? "Latest activity" : "Next up"}</span>}
             </td>

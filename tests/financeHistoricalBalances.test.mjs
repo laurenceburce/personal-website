@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { withLivePlannerAccountSnapshots } from "../app/lib/financeLivePlanner.mjs";
-import { withBankPendingFundingRows } from "../app/lib/financePlanner.mjs";
+import { buildPlanRows, withBankPendingFundingRows } from "../app/lib/financePlanner.mjs";
 import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
+import { orderPlanRows } from "../app/lib/financePlanRowOrder.mjs";
 
 const today = "2026-12-08";
 const account = (id, type, currency, nativeCurrentBalance) => ({ id, name: `Account ${id}`, type, currency, nativeCurrentBalance });
@@ -178,4 +179,59 @@ test("a complete opening-to-bank match keeps historical Checking numeric despite
   assert.equal(snapshots[0].accountBalanceSnapshot[0].balance, 100);
   assert.equal(snapshots[0].accountBalanceSnapshot[0].estimated, undefined,
     "a fully posted ledger needs no estimated pending history");
+});
+
+test("a paired same-day savings transfer prevents invented December 7 checking overdrafts", () => {
+  const date = "2026-12-12";
+  const accounts = [{ ...account(1, "checking", "USD", 165.71), isLinked: true, nativeAvailableBalance: 165.71 },
+    { ...account(2, "savings", "USD", 186.06), isLinked: true, nativeAvailableBalance: 186.06 }];
+  const transactions = [
+    { ...record(1, "2026-12-04", 1, "income", 1009.23), merchant: "Salary" },
+    { ...record(2, "2026-12-04", 1, "expense", 28.59), merchant: "Earlier cost" },
+    { ...record(3, "2026-12-04", 1, "expense", 199.87), merchant: "Earlier payment" },
+    { ...record(4, "2026-12-07", 1, "income", 100), merchant: "Zelle" },
+    { ...record(5, "2026-12-07", 1, "expense", 500), merchant: "Conversion" },
+    { ...record(6, "2026-12-07", 1, "expense", 1658.16), merchant: "Venture X Automatic Payment" },
+    { ...record(7, "2026-12-07", 1, "expense", 19.99), merchant: "Paypal" },
+    { ...record(8, "2026-12-07", 1, "expense", 5.99), merchant: "Paypal" },
+    { ...record(9, "2026-12-07", 1, "expense", 35.50), merchant: "Remitly" },
+    { ...record(10, "2026-12-07", 2, "expense", 395), merchant: "Transfer to Checking", category: "Transfer Out" },
+    { ...record(11, "2026-12-07", 1, "income", 395), merchant: "Transfer from Annual Savings", category: "Transfer In" },
+    { ...record(12, "2026-12-08", 1, "expense", 141.83), merchant: "Later withdrawal" },
+    { ...record(13, "2026-12-10", 1, "expense", 0.72), merchant: "Later adjustment" },
+  ].map((transaction) => ({ ...transaction, provider: "plaid", pending: false }));
+  const plan = { id: "live", startDate: "2026-11-20", endDate: date, balanceMode: "live", continuous: true,
+    includeTransactions: true, includeIncome: false, includeAnnualReserve: false, includeAllocations: false,
+    accountLinks: { availableUsdAccountId: 1, annualReserveUsdAccountId: 2 }, entries: [],
+    restart: { version: 1, date: "2026-11-20", transactionId: 0,
+      balances: [{ accountId: 1, currency: "USD", balance: 1252.13 }, { accountId: 2, currency: "USD", balance: 581.06 }] } };
+  const document = { salary: {}, bills: [], allocations: [], plans: [plan] };
+  const before = structuredClone({ accounts, transactions, plan, document });
+  const snapshots = (selectedPlan) => {
+    const rows = buildPlanRows(selectedPlan, document, 60, { accounts, transactions, today: date });
+    const built = buildAccountPlan(selectedPlan, document, 60, { accounts, rows: orderPlanRows(rows, selectedPlan), today: date });
+    return withLivePlannerAccountSnapshots({ accounts, rows: built.rows, today: date, historyTransactions: transactions,
+      historyFrom: plan.startDate, historyThrough: date, historyComplete: true, restart: plan.restart });
+  };
+  const result = snapshots(plan);
+  const day = result.filter((item) => item.date === "2026-12-07");
+  assert.deepEqual(day.map((item) => item.id),
+    ["transaction:4", "transaction-pair:10:11", "transaction:5", "transaction:6", "transaction:7", "transaction:8", "transaction:9"]);
+  assert.deepEqual(day.map((item) => item.accountBalanceSnapshot[0].balance),
+    [2132.90, 2527.90, 2027.90, 369.74, 349.75, 343.76, 308.26]);
+  assert.equal(day[1].accountBalanceSnapshot[1].balance, 186.06, "both transfer legs move together once");
+  assert.ok(result.every((item) => item.accountBalanceSnapshot[0].balance >= 0));
+  assert.equal(result.at(-1).accountBalanceSnapshot[0].balance, 165.71, "later posted activity still reaches the live balance");
+  const narrow = snapshots({ ...plan, startDate: "2026-12-07", endDate: "2026-12-07" });
+  assert.deepEqual(narrow.map((item) => item.accountBalanceSnapshot), day.map((item) => item.accountBalanceSnapshot),
+    "selecting a smaller historical range cannot change its balances");
+
+  const saved = snapshots({ ...plan, rowOrder: [{ date: "2026-12-07", rowIds: day.map((item) => item.id)
+    .filter((id) => id !== "transaction-pair:10:11").concat("transaction:10") }] });
+  assert.equal(saved.filter((item) => item.date === "2026-12-07").at(-1).id, "transaction-pair:10:11",
+    "an explicitly saved same-day sequence still wins over the default funding order");
+  assert.deepEqual(saved.filter((item) => item.date === "2026-12-07").map((item) => item.accountBalanceSnapshot[0].balance),
+    [2132.90, 1632.90, -25.26, -45.25, -51.24, -86.74, 308.26],
+    "balances follow the selected sequence, without clamping negative values or altering transactions");
+  assert.deepEqual({ accounts, transactions, plan, document }, before);
 });

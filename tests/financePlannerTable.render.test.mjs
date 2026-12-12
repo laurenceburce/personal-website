@@ -122,6 +122,16 @@ test("a bill matched with a different bank amount shows its estimate and the act
   assert.doesNotMatch(plain(render([row()])), /Bill estimate/);
 });
 
+test("a settled custom card purchase explains its saved estimate using the final bank amount", () => {
+  const charge = row({ id: "transaction:98213", source: "transaction", scheduledSource: "manual", date: "2026-12-09",
+    description: "Cebu Air Inc", amount: 660.68, usd: -660.68, scheduledAmount: 660.86, amountDifference: -0.18, completed: true });
+  const html = render([charge], { today: "2026-12-12" });
+  assert.match(plain(html), /Planned amount \$660\.86 · Bank amount \$660\.68/);
+  assert.match(plain(html), /Done/);
+  assert.doesNotMatch(html, /Past due|Bill estimate/);
+  assert.equal(amountCells(html)[0], "-$660.68");
+});
+
 test("stale pending bank details explain reconciliation without claiming another cash deduction", () => {
   const reconciliation = { accountId: 1, currentBalance: 308.26, availableBalance: 166.43,
     pendingAmount: 2219.64, amount: 141.83, asOf: "2026-12-08" };

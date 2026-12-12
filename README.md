@@ -221,6 +221,10 @@ additional schedule and savings-target columns.
   the same day. The saved order is shared across devices, and running balances
   follow that sequence. Clear search and status filters before reordering;
   the starting balances row stays first and dates stay chronological.
+  Imported transfer pairs appear before same-day withdrawals by default, so
+  incoming funding is included before spending. A saved same-day order takes
+  precedence. Transfers whose two sides post on different dates retain each
+  side's actual date when reconstructing earlier balances.
   Open the draggable **Planner tools** button for **Add transaction** and **Filters**.
   Its floating panel has **Transactions**, **Columns**, and **Timeline** tabs,
   and stays available in full screen. A fixed footer shows the matching transaction
@@ -354,6 +358,11 @@ additional schedule and savings-target columns.
   differences remain separate for review. A pending bill match stays pending
   until the bank supplies its posted transaction. The saved bill estimate stays
   unchanged for future months.
+  Custom purchases also match a unique posted bank charge within three days
+  when its account, currency, direction, and merchant agree, using the same
+  amount limits. The planner shows the actual posting date and bank amount
+  with the original estimate, completes the existing entry, and counts the
+  purchase once in card balances. Competing purchases remain separate for review.
 - **Bank accounts:** connect US accounts through Plaid, view native balances,
   and sync transactions. Production and sandbox connections are clearly labeled.
   Accounts are grouped into Checking, Savings, Credit cards, and Others. Credit
@@ -502,6 +511,8 @@ The app also requests unrestricted rotation where the platform supports the
 Screen Orientation API. Browsers control whether this request is allowed.
 
 Run the finance calculation and validation checks with `npm run test:finance`.
+`npm run build` also runs these checks before compiling, so a failed finance
+regression prevents a new production build from being deployed.
 
 ### 5. Contact form (Resend)
 
