@@ -14,6 +14,18 @@ const nativeMoney = (value) => ["number", "string"].includes(typeof value) && St
 const isDebt = (account) => ["credit", "loan"].includes(account.type || account.account_type);
 const active = (account) => !account.isArchived && !account.is_archived && !account.isSyncExcluded && !account.is_sync_excluded &&
   !account.mergedIntoAccountId && !account.merged_into_account_id;
+const unreportedCardActivity = (rows, byId, today) => {
+  const seen = new Set();
+  return rows.flatMap((row) => row.unreportedCardActivity || []).filter((activity) => {
+    const key = String(activity.transactionId ?? "");
+    const account = byId.get(Number(activity.accountId));
+    if (!key || seen.has(key) || !account?.isLinked || !active(account) ||
+        (account.type || account.account_type) !== "credit" || account.currency !== activity.currency ||
+        nativeMoney(activity.amount) == null || !Number.isFinite(dateTime(activity.date)) || activity.date > today) return false;
+    seen.add(key);
+    return true;
+  });
+};
 const orderedPastRows = (rows, range, today) => rows.filter((row) => row.date >= range.startDate && row.date < today &&
   row.date <= range.endDate && !row.bankPending && !row.bankPendingRemoved && !row.completed && !row.pending && row.source !== "transaction").length;
 
@@ -153,6 +165,8 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   includePlannedInRecordedSnapshots = false } = {}) {
   const selected = accounts.filter((account) => active(account) && CURRENCIES.includes(account.currency));
   const byId = new Map(selected.map((account) => [Number(account.id), account]));
+  const unreported = unreportedCardActivity(rows, byId, today);
+  const unreportedIds = new Set(unreported.map((activity) => transactionKey(activity.transactionId)));
   const current = new Map(selected.map((account) => [Number(account.id), nativeMoney(
     Object.hasOwn(account, "nativeCurrentBalance") ? account.nativeCurrentBalance : account.currentBalance,
   )]));
@@ -188,7 +202,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   const history = [...historyTransactions, ...restoredHistory.transactions,
     ...getProviderCardPaymentHistory(selected, historyTransactions, { today })].flatMap((transaction) => {
     const key = transactionKey(transaction.id);
-    if (!key || seen.has(key) || transaction.pending || (transaction.awaitingBankSync &&
+    if (!key || seen.has(key) || unreportedIds.has(key) || transaction.pending || (transaction.awaitingBankSync &&
         byId.get(Number(transaction.accountId))?.isLinked && pendingOwners.has(String(transaction.planRowId))) || !Number.isFinite(dateTime(transaction.date)) ||
         transaction.date > today || !["income", "expense"].includes(transaction.kind) ||
         !Number.isFinite(Number(transaction.amount)) || Number(transaction.amount) <= 0) return [];
@@ -214,6 +228,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
       records.length > 0 && records.every((transaction) => transaction && historyFrom <= transaction.date);
     // Statement payment IDs explain the due; their transaction rows own the movements.
     return { row, index, isRecorded, bankHistoryReflected, hasEvidence: ids.length > 0, evidenceOnly: row.source === "creditCardDue",
+      unreportedOnly: ids.length > 0 && ids.every((id) => unreportedIds.has(id)),
       complete, cutoff, records };
   });
   const claims = new Map();
@@ -285,12 +300,16 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
       nextByDate.set(row.date, beforeRecorded.get(index));
     displayBases.set(index, nextByDate.get(row.date) || dateClosings.get(row.date));
   }
-  const todayEvidence = prepared.filter(({ row, isRecorded, hasEvidence, evidenceOnly, records }) => !evidenceOnly &&
+  const todayEvidence = prepared.filter(({ row, isRecorded, hasEvidence, evidenceOnly, unreportedOnly, records }) => !evidenceOnly && !unreportedOnly &&
     (isRecorded || hasEvidence) && (row.date === today || records.some((transaction) => transaction?.date === today)));
   const todayComplete = !todayEvidence.length || (historyComplete && historyFrom <= today && historyThrough >= today &&
     todayEvidence.every((item) => item.complete));
   const projectedDeltas = new Map();
-  let hasProjectedActivity = false;
+  for (const activity of unreported) {
+    const accountId = Number(activity.accountId);
+    projectedDeltas.set(accountId, roundMoney((projectedDeltas.get(accountId) || 0) - Number(activity.amount)));
+  }
+  let hasProjectedActivity = [...projectedDeltas.values()].some((delta) => delta !== 0);
   const withProjections = (balances) => new Map([...balances].map(([id, value]) =>
     [id, value == null ? null : roundMoney(value + (projectedDeltas.get(id) || 0))]));
   const result = (row, balances, kind, note, reconstructed = false) => {
@@ -305,7 +324,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
       projectedBalanceUsd: kind === "unavailable" ? null : sumBalances(selected, known, "USD", false),
       projectedBalancePhp: kind === "unavailable" ? null : sumBalances(selected, known, "PHP", false) };
   };
-  return prepared.map(({ row, index, isRecorded, bankHistoryReflected, hasEvidence, evidenceOnly, complete, cutoff }) => {
+  return prepared.map(({ row, index, isRecorded, bankHistoryReflected, hasEvidence, evidenceOnly, unreportedOnly, complete, cutoff }) => {
     if ((row.date >= today || row.bankPending) && !row.bankPendingRemoved && !row.completed && !row.pending && !(row.source === "transaction" && row.date <= today))
       for (const move of projectedAccountMoves(row, byId, today).moves) {
         const account = byId.get(Number(move.accountId));
@@ -316,6 +335,17 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
           hasProjectedActivity = true;
         }
       }
+    if (unreportedOnly && row.date <= today && (row.date === today ||
+        (historyComplete && historyFrom <= row.date && historyThrough >= today))) {
+      const balances = new Map(row.date === today ? current : displayBases.get(index));
+      for (const activity of unreported.filter((activity) => activity.date <= row.date)) {
+        const accountId = Number(activity.accountId);
+        const value = balances.get(accountId);
+        if (value != null) balances.set(accountId, roundMoney(value - Number(activity.amount)));
+      }
+      return result(row, balances, "projected",
+        "Completed card activity awaiting a bank match is included once in estimated debt; the reported bank balance is unchanged.", row.date < today);
+    }
     if (bankHistoryReflected && complete && row.date <= today) return result(row,
       withProjections(historical.get(index) || displayBases.get(index)), "projected",
       "Running balance after this withdrawal, which is already reflected in the bank balance; it is counted once.", true);
@@ -372,6 +402,11 @@ export function getLivePlannerAnalytics({ accounts = [], rows = [], range, today
   const available = new Map(supported.map((account) => [Number(account.id), hasBankAvailability(account)
     ? nativeMoney(account.nativeAvailableBalance) : current.get(Number(account.id))]));
   const hasProjection = safeRange.endDate >= today;
+  if (hasProjection) for (const activity of unreportedCardActivity(rows, byId, today)) {
+    const accountId = Number(activity.accountId);
+    const value = projected.get(accountId);
+    if (value != null) projected.set(accountId, roundMoney(value - Number(activity.amount)));
+  }
   const currentAssets = Object.fromEntries(CURRENCIES.map((currency) => [currency, sumBalances(supported, current, currency, false)]));
   const cashflow = Object.fromEntries(CURRENCIES.map((currency) => [currency, { income: 0, payments: 0, net: 0 }]));
   const points = hasProjection ? [{ date: today, ...currentAssets }] : [];

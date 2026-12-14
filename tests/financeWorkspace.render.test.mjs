@@ -2486,6 +2486,79 @@ test("Refresh activity forces a connected-bank sync and exposes failures while r
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test("Venture X includes the completed December 13 purchase in January autopay across history ranges", () => {
+  const today = "2026-12-14";
+  const accounts = [{ id: 1, name: "Checking", type: "checking", currency: "USD", nativeCurrentBalance: 5000, isLinked: true },
+    { id: 32, name: "Venture X", mask: "3295", type: "credit", currency: "USD", nativeCurrentBalance: 1736.07,
+      isLinked: true, creditCardDueStatus: "current", creditCardAutopayEnabled: true, creditCardAutopayDaysBeforeDue: 7,
+      creditCardDue: { statementBalance: 1658.16, minimumPayment: 0, lastStatementDate: "2026-11-23", dueDate: "2026-12-18",
+        lastPaymentDate: "2026-12-05", lastPaymentAmount: 1658.16 } }];
+  const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-11-20", endDate: "2027-03-14",
+    includeIncome: false, includeTransactions: true, includeAnnualReserve: false, includeAllocations: false,
+    accountLinks: { availableUsdAccountId: 1 },
+    entries: [{ id: "budoy", date: "2026-12-13", description: "Budoy Flight", kind: "expense", amount: 1022.49,
+      currency: "USD", accountId: 32 }], completedRows: [{ rowId: "entry:budoy", completedAt: "2026-12-13T12:00:00Z" }] };
+  const records = [{ id: 201, date: "2026-11-28", kind: "expense", amount: 1075.39, currency: "USD", accountId: 32,
+    merchant: "Korean Air", provider: "plaid" },
+  { id: 202, date: "2026-12-05", kind: "income", amount: 1658.16, currency: "USD", accountId: 32,
+    merchant: "Payment received", category: "Transfer In", provider: "plaid" },
+  { id: 203, date: "2026-12-07", kind: "expense", amount: 1658.16, currency: "USD", accountId: 1,
+    merchant: "CAPITAL ONE MOBILE PYMT 3295", category: "Transfer Out", provider: "plaid" },
+  { id: 204, date: "2026-12-09", kind: "expense", amount: 660.68, currency: "USD", accountId: 32,
+    merchant: "Cebu Air Inc", provider: "plaid" },
+  { id: 205, date: "2026-12-13", kind: "expense", amount: 1022.49, currency: "USD", accountId: 32,
+    merchant: "Budoy Flight", planId: "live", planRowId: "entry:budoy", planGenerated: true,
+    recordedFromPlan: true, awaitingBankSync: true }];
+  for (const startDate of ["2026-11-30", today]) {
+    const props = fixture("plans", 0, { plans: [plan], bills: [], allocations: [], salary: {} }, {
+      month: "2026-12", balanceAsOf: today, accounts, transactions: records,
+      bankPaymentTransactions: records, bankPaymentEvidenceComplete: true,
+    });
+    Object.assign(props, { today, legacyRange: false, initialPlannerRange: { startDate, endDate: plan.endDate },
+      initialPlanActivity: { configured: true, from: startDate, to: plan.endDate, transactions: records,
+        creditCardPaymentTransactions: records, balanceTransactions: records,
+        balanceHistoryFrom: plan.startDate, balanceHistoryThrough: today, balanceHistoryComplete: true } });
+    const before = structuredClone(props);
+    const tree = workspaceHarness(props)();
+    const rows = findElement(tree, (node) => node.type?.name === "FinancePlannerTable").props.rows;
+    const payments = rows.filter((row) => row.source === "creditCardDue" && row.creditAccountId === 32 && row.estimated);
+    assert.deepEqual(payments.map((row) => [row.date, row.dueDate, row.amount]), [["2027-01-11", "2027-01-18", 2758.56]]);
+    assert.equal(payments[0].accountBalanceSnapshot.find((account) => account.accountId === 32).balance, 0);
+    const summary = findElement(tree, (node) => node.type?.name === "FinancePlannerAnalytics").props.analytics;
+    assert.equal(summary.debt.USD.current, 1736.07);
+    assert.equal(summary.debt.USD.projected, 0);
+    assert.equal(summary.assets.USD.projected, 2241.44);
+    assert.deepEqual(props, before);
+
+    if (startDate === "2026-11-30") {
+      const boundary = structuredClone(props);
+      const boundaryReceipt = { id: 206, date: "2026-12-13", kind: "expense", amount: 10, currency: "USD",
+        accountId: 1, merchant: "Boundary subscription", provider: "plaid" };
+      boundary.initialPlannerRange.endDate = "2027-01-12";
+      boundary.initialPlanActivity.to = "2027-01-12";
+      boundary.snapshot.document.bills = [{ id: "boundary", name: "Boundary subscription", cadence: "monthly", dueDay: 15,
+        amount: 10, currency: "USD", accountId: 1 }];
+      boundary.initialActivity.transactions.push(boundaryReceipt);
+      boundary.initialActivity.bankPaymentTransactions.push(boundaryReceipt);
+      boundary.initialPlanActivity.transactions.push(boundaryReceipt);
+      boundary.initialPlanActivity.creditCardPaymentTransactions.push(boundaryReceipt);
+      boundary.initialPlanActivity.balanceTransactions.push(boundaryReceipt);
+      const boundaryTree = workspaceHarness(boundary)();
+      const boundaryRows = findElement(boundaryTree, (node) => node.type?.name === "FinancePlannerTable").props.rows;
+      assert.equal(boundaryRows.filter((row) => row.transactionId === 206 ||
+        row.matchedTransactionIds?.includes(206) || row.recordedTransactions?.some((receipt) => receipt.transactionId === 206)).length, 1,
+      "the future boundary occurrence is filtered when its receipt already has a historical owner");
+      const boundaryPayment = boundaryRows.find((row) => row.source === "creditCardDue" && row.estimated);
+      assert.equal(boundaryPayment.amount, 2758.56);
+      assert.equal(boundaryPayment.accountBalanceSnapshot.find((account) => account.accountId === 32).balance, 0,
+        "filtering the matched boundary row cannot discard the unreported card debt");
+      const boundarySummary = findElement(boundaryTree, (node) => node.type?.name === "FinancePlannerAnalytics").props.analytics;
+      assert.equal(boundarySummary.debt.USD.projected, 0);
+      assert.equal(boundarySummary.assets.USD.projected, 2241.44);
+    }
+  }
+});
+
 test("a card-received payment keeps one pending checking withdrawal without restoring paid debt or spending the reserve twice", () => {
   const today = "2026-12-07";
   const checking = { id: 1, name: "U.S. Bank checking", type: "checking", currency: "USD", nativeCurrentBalance: 2132.90,

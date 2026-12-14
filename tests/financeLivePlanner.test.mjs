@@ -12,6 +12,38 @@ const account = (id, type, balance, currency = "USD") => ({ id, name: `Account $
 const movement = (accountId, amount, currency = "USD", extra = {}) => ({ accountId, amount, currency, ...extra });
 const flow = (id, date, moves, extra = {}) => ({ id, date, source: "manual", kind: "expense", amount: 10, accountMovements: moves, ...extra });
 
+test("unreported completed card purchases seed future debt once while recorded bank balances stay intact", () => {
+  for (const currency of ["USD", "PHP"]) {
+    const date = "2026-12-14";
+    const accounts = [account(1, "checking", 5000, currency), { ...account(2, "credit", 1736.07, currency), isLinked: true }];
+    const activity = { transactionId: 13, date: "2026-12-13", accountId: 2, currency, amount: -1022.49 };
+    const history = [{ id: 9, date: "2026-12-09", accountId: 2, currency, kind: "expense", amount: 660.68, provider: "plaid" },
+      { id: 13, date: activity.date, accountId: 2, currency, kind: "expense", amount: 1022.49, awaitingBankSync: true }];
+    const rows = [{ id: "transaction:9", transactionId: 9, date: history[0].date, source: "transaction", completed: true,
+      unreportedCardActivity: [activity] },
+    { id: "transaction:13", transactionId: 13, date: activity.date, source: "transaction", completed: true, awaitingBankSync: true },
+    flow("due", "2027-01-11", [movement(1, -2758.56, currency), movement(2, 2758.56, currency, { balanceDelta: -2758.56 })],
+      { source: "creditCardDue", amount: 2758.56, creditAccountId: 2, currency, unreportedCardActivity: [activity] })];
+    const input = { accounts, rows, today: date, historyTransactions: history,
+      historyFrom: "2026-12-01", historyThrough: date, historyComplete: true };
+    const before = structuredClone(input);
+    const snapshots = withLivePlannerAccountSnapshots(input);
+    assert.deepEqual(snapshots.map((row) => row.accountBalanceSnapshot.map((item) => item.balance)),
+      [[5000, 1736.07], [5000, 2758.56], [2241.44, 0]]);
+    assert.equal(snapshots[0].accountBalanceSnapshotKind, "recorded");
+    assert.equal(snapshots[1].accountBalanceSnapshotKind, "projected");
+    assert.equal(snapshots[1].completed, true);
+    const summary = getLivePlannerAnalytics({ ...input, range: { startDate: date, endDate: "2027-01-31" } });
+    assert.equal(summary.debt[currency].current, 1736.07);
+    assert.equal(summary.debt[currency].projected, 0);
+    assert.equal(summary.assets[currency].projected, 2241.44);
+    const beforePayment = getLivePlannerAnalytics({ ...input, range: { startDate: date, endDate: "2027-01-01" } });
+    assert.equal(beforePayment.debt[currency].projected, 2758.56);
+    assert.equal(beforePayment.assets[currency].projected, 5000);
+    assert.deepEqual(input, before);
+  }
+});
+
 test("bank availability is shown separately while projections subtract pending holds from posted balances once", () => {
   const date = "2026-12-07";
   const accounts = [{ ...account(1, "checking", 2527.90), isLinked: true, nativeAvailableBalance: 308.26 },

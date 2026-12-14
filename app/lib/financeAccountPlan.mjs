@@ -225,6 +225,22 @@ export function buildAccountPlan(plan, document, rate, options = {}) {
     );
     savingsAllocated.set(accountId, 0);
   }
+  // Completed local card purchases can precede the bank's balance update.
+  // Carry that known debt into live projections once, including when its
+  // transaction row is outside the selected window.
+  const unreportedIds = new Set();
+  if (plan.balanceMode !== "snapshot") for (const activity of sourceRows.flatMap((row) => row.unreportedCardActivity || [])) {
+    const key = String(activity.transactionId ?? "");
+    const accountId = Number(activity.accountId);
+    const account = accountById.get(accountId);
+    const amount = finiteBalance(activity.amount);
+    if (!key || unreportedIds.has(key) || !account?.isLinked || archived(account) ||
+        (account.type || account.account_type) !== "credit" || account.currency !== activity.currency ||
+        amount == null || !Number.isFinite(Date.parse(`${activity.date}T00:00:00Z`)) || activity.date > today) continue;
+    unreportedIds.add(key);
+    const current = balances.get(accountId);
+    if (current != null) balances.set(accountId, roundMoney(current - amount));
+  }
   const salary = document.salary || {};
   const linkedBalance = (kind, currency, fallback) => {
     const selected = linkedId(kind, currency);

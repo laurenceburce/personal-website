@@ -1366,8 +1366,8 @@ export function getCreditCardObligations(accounts, options = {}) {
   return creditCardObligations(accounts || [], options).obligations;
 }
 
-// Bank statements remain exact. Only later, known monthly cycles can include
-// scheduled purchases, and those payments remain estimates until issued.
+// Bank statements remain exact. Known later cycles include scheduled purchases
+// and local purchases the bank has not reported; both remain estimates.
 function projectCreditCardCycles(cardObligations, charges, { today, endDate, pendingAmount }) {
   const byCycle = new Map();
   for (const [accountId, { account, due }] of cardObligations.statements) {
@@ -1385,7 +1385,7 @@ function projectCreditCardCycles(cardObligations, charges, { today, endDate, pen
     for (const charge of charges) {
       if (Number(charge.accountId) !== accountId || charge.currency !== account.currency ||
           !["income", "expense"].includes(charge.kind) || charge.restartBaseline ||
-          (!charge.bankPending && charge.date < today) || charge.date > endDate) continue;
+          (!charge.bankPending && !charge.unreportedCardPurchase && charge.date < today) || charge.date > endDate) continue;
       const pending = pendingAmount(charge);
       if (pending <= 0) continue;
       const effectiveDate = charge.bankPending && charge.date < today ? today : charge.date;
@@ -2056,14 +2056,53 @@ export function buildPlanRows(plan, document, rate, options = {}) {
     if (!pendingLegAmounts.has(key)) pendingLegAmounts.set(key, computePendingLeg(row, leg));
     return pendingLegAmounts.get(key);
   };
-  if (options._cardCycleCharges) projectCreditCardCycles(cardObligations, options._cardCycleCharges, {
-    today, endDate: plan.endDate, pendingAmount: (row) => pendingLeg(row, {
+  // Completing a local card purchase records the task, but a linked card's
+  // reported debt will not contain it until the bank supplies its receipt.
+  // Carry that debt independently of the visible date window and Done flags.
+  const unreportedCardPurchases = [];
+  const unreportedIds = new Set();
+  for (const transaction of cardPaymentTransactions) {
+    const account = cardAccountsById.get(Number(transaction.accountId));
+    if (transaction.id == null || unreportedIds.has(String(transaction.id)) || !transaction.awaitingBankSync ||
+        transaction.pending || pendingProvisional(transaction) || baselineTransaction(transaction) ||
+        !Number.isFinite(dateTime(transaction.date)) || transaction.date > today ||
+        !["income", "expense"].includes(transaction.kind) || !(Number(transaction.amount) > 0) ||
+        !account?.isLinked || !creditAccountIds.has(Number(account.id)) || account.currency !== transaction.currency ||
+        !["USD", "PHP"].includes(account.currency) || account.isArchived || account.is_archived ||
+        account.isSyncExcluded || account.is_sync_excluded || account.mergedIntoAccountId || account.merged_into_account_id ||
+        transaction.creditCardPaymentFor || transferTransaction(transaction)) continue;
+    unreportedIds.add(String(transaction.id));
+    const owner = forecasts.find((row) => exactPlanTransaction(row, transaction) || scheduledPlanTransaction(row, transaction)) || {
+      id: transaction.planRowId || `transaction:${transaction.id}`, source: "manual", planId: transaction.planId,
+      date: transaction.date, description: transaction.merchant || "", accountId: transaction.accountId,
+      currency: transaction.currency, kind: transaction.kind, amount: Number(transaction.amount),
+    };
+    if (["transfer", "conversion"].includes(owner.kind)) continue;
+    const confirmed = postedCardActivity.filter((receipt) => !receipt.awaitingBankSync &&
+      Number(receipt.accountId) === Number(transaction.accountId) && receipt.currency === transaction.currency &&
+      receipt.kind === transaction.kind && (exactPlanTransaction(owner, receipt) || scheduledPlanTransaction(owner, receipt) ||
+        forecastMatchesTransaction(owner, receipt)));
+    if (confirmed.length === 1) continue;
+    unreportedCardPurchases.push({ ...transaction, unreportedCardPurchase: true, amount: roundMoney(transaction.amount) });
+  }
+  const unreportedCardActivity = unreportedCardPurchases.map((transaction) => ({
+    transactionId: String(transaction.id), date: transaction.date,
+    accountId: Number(transaction.accountId), currency: transaction.currency,
+    amount: roundMoney(transaction.kind === "income" ? transaction.amount : -transaction.amount),
+  }));
+  const cycleCharges = [...(options._cardCycleCharges || []), ...unreportedCardPurchases];
+  if (cycleCharges.length) projectCreditCardCycles(cardObligations, cycleCharges, {
+    today, endDate: plan.endDate, pendingAmount: (row) => row.unreportedCardPurchase ? row.amount : pendingLeg(row, {
       accountId: row.accountId, currency: row.currency, amount: row.kind === "income" ? row.amount : -row.amount,
     }),
   });
   const projectedDebt = new Map((options.accounts || []).filter((account) => creditAccountIds.has(Number(account.id)))
     .map((account) => [Number(account.id), knownCardBalance(Object.hasOwn(account, "nativeCurrentBalance")
       ? account.nativeCurrentBalance : account.currentBalance)]));
+  for (const activity of unreportedCardActivity) {
+    const debt = projectedDebt.get(activity.accountId);
+    if (debt != null) projectedDebt.set(activity.accountId, roundMoney(debt - activity.amount));
+  }
   const projectedPaymentPool = new Map();
   const assumedCardFunding = new Map();
   const projectedEvents = [...forecasts,
@@ -3091,8 +3130,12 @@ export function buildPlanRows(plan, document, rate, options = {}) {
     if ([...fundedDues].some(([id, amount]) => assumedCardFunding.has(id) && Math.abs(assumedCardFunding.get(id) - amount) >= 0.005))
       return buildPlanRows(plan, document, rate, { ...options, _resolvedCardDueFunding: fundedDues });
   }
-  return plan.accountLinks || completionActual.some((transaction) => transaction.planRowId != null &&
+  const finalRows = plan.accountLinks || completionActual.some((transaction) => transaction.planRowId != null &&
     String(transaction.planId) === String(plan.id))
     ? linkedPlanTransactions(reconciled, plan, completionActual, options.accounts || [], rate, today)
     : reconciled;
+  // The UI can omit or merge individual history/boundary rows. Keep the shared
+  // carry-in evidence available after filtering; consumers deduplicate its IDs.
+  return unreportedCardActivity.length
+    ? finalRows.map((row) => ({ ...row, unreportedCardActivity })) : finalRows;
 }

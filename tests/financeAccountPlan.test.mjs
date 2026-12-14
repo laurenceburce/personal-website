@@ -8,6 +8,28 @@ import { buildPlanRows } from "../app/lib/financePlanner.mjs";
 import { financePlanPostingSpecs, financePlanTransactionMetadata } from "../app/lib/financePlanPostings.mjs";
 import { mapFinanceActivityAccount } from "../app/lib/financeActivity.mjs";
 
+test("live account projections carry unreported completed card purchases once without changing bank openings", () => {
+  for (const currency of ["USD", "PHP"]) {
+    const accounts = [{ id: 1, name: "Checking", type: "checking", currency, nativeCurrentBalance: 5000 },
+      { id: 2, name: "Card", type: "credit", currency, isLinked: true, nativeCurrentBalance: 1736.07 }];
+    const activity = { transactionId: 13, date: "2026-12-13", accountId: 2, currency, amount: -1022.49 };
+    const rows = [{ id: "transaction:13", transactionId: 13, source: "transaction", kind: "expense", accountId: 2,
+      date: activity.date, amount: 1022.49, currency, completed: true, unreportedCardActivity: [activity] },
+    { id: "creditCardDue:2:2027-01-18", source: "creditCardDue", kind: "expense", creditAccountId: 2,
+      date: "2027-01-11", amount: 2758.56, currency, completed: false, unreportedCardActivity: [activity] }];
+    const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-12-01", endDate: "2027-01-31",
+      accountLinks: { [currency === "USD" ? "availableUsdAccountId" : "availablePhpAccountId"]: 1 } };
+    const input = { accounts, rows, today: "2026-12-14" };
+    const before = structuredClone(input);
+    const result = buildAccountPlan(plan, { salary: {}, allocations: [], bills: [] }, 58, input);
+    assert.equal(result.accounts.find((account) => account.accountId === 2).openingBalance, 1736.07);
+    assert.equal(result.rows[0].accountBalances[2], 2758.56);
+    assert.equal(result.accounts.find((account) => account.accountId === 2).endingBalance, 0);
+    assert.equal(result.accounts.find((account) => account.accountId === 1).endingBalance, 2241.44);
+    assert.deepEqual(input, before);
+  }
+});
+
 test("matching-only bill receipts never replay against live or dated native openings", () => {
   const document = { salary: {}, allocations: [], bills: [{ id: "google", name: "Google", cadence: "monthly",
     dueDay: 18, amount: 2, currency: "USD", accountId: 1 }] };

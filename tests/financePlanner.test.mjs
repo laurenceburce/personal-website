@@ -5860,3 +5860,153 @@ test("continuous live card payments do not assume an earlier unassigned statemen
   assert.equal(laterAmount({ ...partial, accountLinks: { availableUsdAccountId: 1 } }), 100,
     "a funded statement uses the earlier payment pool before applying its remainder");
 });
+
+function historicalLocalCardPurchaseFixture({ currency = "USD", date = "2026-12-13", withEntry = true } = {}) {
+  const fixture = receivedCardPaymentFixture();
+  const checking = { ...fixture.accounts[0], currency, nativeCurrentBalance: 10000 };
+  const card = { ...fixture.accounts.find((account) => account.id === 32), currency, nativeCurrentBalance: 1736.07 };
+  const purchase = { id: "flight", date, description: "Budoy Flight", kind: "expense", amount: 1022.49,
+    currency, accountId: card.id };
+  const plan = { ...fixture.plan, endDate: "2027-03-14", entries: withEntry ? [purchase] : [],
+    accountLinks: { [currency === "USD" ? "availableUsdAccountId" : "availablePhpAccountId"]: checking.id },
+    completedRows: withEntry ? [{ rowId: "entry:flight", completedAt: `${date}T12:00:00.000Z` }] : [] };
+  const receipt = { id: 60001, date, merchant: purchase.description, accountId: card.id, kind: purchase.kind,
+    amount: purchase.amount, currency, planId: plan.id, planRowId: "entry:flight", planGenerated: true,
+    awaitingBankSync: true };
+  return { today: addDays(date, 1), plan, document: { salary: {}, bills: [], allocations: [] },
+    accounts: [checking, card], receipt };
+}
+
+test("historical locally recorded card purchases awaiting bank sync remain in their estimated automatic payment", () => {
+  for (const currency of ["USD", "PHP"]) for (const withEntry of [true, false]) {
+    const fixture = historicalLocalCardPurchaseFixture({ currency, withEntry });
+    const { today, plan, document, accounts, receipt } = fixture;
+    const before = structuredClone(fixture);
+    const options = { today, accounts, transactions: [receipt], creditCardPaymentTransactions: [receipt] };
+    const rows = buildPlanRows(plan, document, 63, options);
+    const dues = rows.filter((row) => row.source === "creditCardDue");
+    assert.deepEqual(dues.map((row) => [row.date, row.dueDate, row.amount, Boolean(row.estimated)]), [
+      ["2026-12-11", "2026-12-18", 0, false], ["2027-01-11", "2027-01-18", 2758.56, true],
+    ], `${currency}: the Dec 13 local receipt must supplement the bank's 1736.07 debt once`);
+    const purchase = rows.find((row) => row.transactionId === receipt.id);
+    assert.ok(purchase);
+    assert.equal(purchase.completed, true, "recording a purchase keeps its completed status");
+    assert.equal(purchase[currency === "USD" ? "usd" : "php"], 0, "using a card does not withdraw cash");
+    const projection = buildAccountPlan(plan, document, 63, { ...options, rows });
+    assert.equal(projection.accounts.find((account) => account.accountId === accounts[0].id).endingBalance, 7241.44);
+    assert.equal(projection.accounts.find((account) => account.accountId === accounts[1].id).endingBalance, 0,
+      "the unreflected purchase increases projected card debt once before its payment");
+    assert.deepEqual(fixture, before);
+  }
+});
+
+test("historical unreflected card purchases use the purchase's closing cycle instead of today's month", () => {
+  for (const [date, expected] of [
+    ["2026-12-23", [["2027-01-11", "2027-01-18", 2758.56]]],
+    ["2026-12-24", [["2027-01-11", "2027-01-18", 1736.07], ["2027-02-11", "2027-02-18", 1022.49]]],
+  ]) {
+    const { plan, document, accounts, receipt } = historicalLocalCardPurchaseFixture({ date });
+    const rows = buildPlanRows(plan, document, 63, { today: "2026-12-28", accounts,
+      transactions: [receipt], creditCardPaymentTransactions: [receipt] });
+    assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+      .map((row) => [row.date, row.dueDate, row.amount]), expected);
+    const projection = buildAccountPlan(plan, document, 63, { today: "2026-12-28", accounts, rows });
+    assert.equal(projection.accounts.find((account) => account.accountId === 1).endingBalance, 7241.44);
+    assert.equal(projection.accounts.find((account) => account.accountId === 32).endingBalance, 0);
+  }
+});
+
+test("bank pending and posted replacements retain one automatic payment for a locally completed card purchase", () => {
+  for (const currency of ["USD", "PHP"]) {
+    const { today, plan, document, accounts, receipt } = historicalLocalCardPurchaseFixture({ currency });
+    const pending = { id: 60002, date: receipt.date, merchant: "BUDOY FLIGHT", accountId: receipt.accountId,
+      kind: "expense", amount: receipt.amount, currency, provider: "plaid", pending: true };
+    const posted = { ...receipt, id: 60003, provider: "plaid", awaitingBankSync: false,
+      pendingExternalId: "flight-authorization", bankPendingSettled: true };
+    for (const [transactions, cardBalance] of [
+      [[receipt], 1736.07], [[receipt, pending], 1736.07], [[posted], 2758.56],
+    ]) {
+      const chosen = accounts.map((account) => account.id === receipt.accountId
+        ? { ...account, nativeCurrentBalance: cardBalance } : account);
+      const options = { today, accounts: chosen, transactions, creditCardPaymentTransactions: transactions };
+      const rows = buildPlanRows(plan, document, 63, options);
+      assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+        .map((row) => [row.date, row.amount]), [["2027-01-11", 2758.56]]);
+      assert.equal(rows.filter((row) => row.source !== "creditCardDue" && row.kind === "expense").length, 1,
+        "the pending authorization or posted replacement owns the purchase once");
+      const projection = buildAccountPlan(plan, document, 63, { ...options, rows });
+      assert.equal(projection.accounts.find((account) => account.accountId === 1).endingBalance, 7241.44);
+      assert.equal(projection.accounts.find((account) => account.accountId === 32).endingBalance, 0);
+    }
+  }
+});
+
+test("manual cards do not add locally recorded purchases to their already updated native balance twice", () => {
+  const { today, plan, document, accounts, receipt } = historicalLocalCardPurchaseFixture({ currency: "PHP" });
+  accounts[1] = { ...accounts[1], name: "Another manual card", isLinked: false, creditCardDueStatus: "manual",
+    nativeCurrentBalance: 2758.56 };
+  const recorded = { ...receipt, awaitingBankSync: false, manualPlannerSource: true };
+  const options = { today, accounts, transactions: [recorded], creditCardPaymentTransactions: [recorded] };
+  const rows = buildPlanRows(plan, document, 63, options);
+  assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+    .map((row) => [row.date, row.amount]), [["2027-01-11", 2758.56]]);
+  const projection = buildAccountPlan(plan, document, 63, { ...options, rows });
+  assert.equal(projection.accounts.find((account) => account.accountId === 1).endingBalance, 7241.44);
+  assert.equal(projection.accounts.find((account) => account.accountId === 32).endingBalance, 0);
+});
+
+test("a future-only view includes local card purchases supplied only as payment or matching history", () => {
+  const { today, plan: base, document, accounts, receipt } = historicalLocalCardPurchaseFixture();
+  const plan = { ...base, startDate: "2027-01-01" };
+  for (const history of [{ creditCardPaymentTransactions: [receipt] }, { matchingTransactions: [receipt] }]) {
+    const options = { today, accounts, transactions: [], ...history };
+    const rows = buildPlanRows(plan, document, 63, options);
+    assert.deepEqual(rows.map((row) => [row.date, row.amount]), [["2027-01-11", 2758.56]],
+      "hiding the December purchase cannot erase its January automatic payment");
+    const projection = buildAccountPlan(plan, document, 63, { ...options, rows });
+    assert.equal(projection.accounts.find((account) => account.accountId === 1).endingBalance, 7241.44);
+    assert.equal(projection.accounts.find((account) => account.accountId === 32).endingBalance, 0);
+  }
+});
+
+test("unreported purchase refunds reduce their card's estimated payment without changing the issued statement", () => {
+  const { today, plan, document, accounts, receipt } = historicalLocalCardPurchaseFixture();
+  const refund = { ...receipt, id: 60004, kind: "income", amount: 222.49, merchant: "Flight refund",
+    planRowId: "entry:refund" };
+  plan.entries.push({ id: "refund", date: receipt.date, kind: "income", description: refund.merchant,
+    amount: refund.amount, currency: refund.currency, accountId: refund.accountId });
+  plan.completedRows.push({ rowId: "entry:refund", completedAt: `${receipt.date}T12:00:00.000Z` });
+  const options = { today, accounts, transactions: [receipt, refund], creditCardPaymentTransactions: [receipt, refund] };
+  const rows = buildPlanRows(plan, document, 63, options);
+  assert.deepEqual(rows.filter((row) => row.source === "creditCardDue")
+    .map((row) => [row.date, row.amount, Boolean(row.estimated)]), [
+    ["2026-12-11", 0, false], ["2027-01-11", 2536.07, true],
+  ]);
+  assert.equal(rows.find((row) => row.source === "creditCardDue" && !row.estimated).statementBalance, 1658.16);
+  const projection = buildAccountPlan(plan, document, 63, { ...options, rows });
+  assert.equal(projection.accounts.find((account) => account.accountId === 1).endingBalance, 7463.93);
+  assert.equal(projection.accounts.find((account) => account.accountId === 32).endingBalance, 0);
+});
+
+test("a posted bank replacement supersedes a still-loaded local card receipt in automatic payment estimates", () => {
+  const { today, plan, document, accounts, receipt } = historicalLocalCardPurchaseFixture();
+  const posted = { ...receipt, id: 60005, provider: "plaid", awaitingBankSync: false };
+  accounts[1].nativeCurrentBalance = 2758.56;
+  for (const transactions of [[receipt, posted], [posted, receipt]]) {
+    const rows = buildPlanRows(plan, document, 63, { today, accounts, transactions,
+      creditCardPaymentTransactions: transactions });
+    assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+      .map((row) => [row.date, row.amount]), [["2027-01-11", 2758.56]],
+      "the provider balance already contains the posted replacement");
+  }
+});
+
+test("local card-payment transfers cannot become unreported card purchases", () => {
+  const { today, plan, document, accounts, receipt } = historicalLocalCardPurchaseFixture({ withEntry: false });
+  const payment = { ...receipt, kind: "income", amount: 200, merchant: "Credit card payment", category: "Transfer In",
+    creditCardPaymentFor: receipt.accountId, creditCardPaymentDueDate: "2026-12-18", planRowId: "entry:payment" };
+  const rows = buildPlanRows(plan, document, 63, { today, accounts, transactions: [payment],
+    creditCardPaymentTransactions: [payment] });
+  assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+    .map((row) => [row.date, row.amount]), [["2027-01-11", 1736.07]]);
+});

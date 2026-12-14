@@ -321,7 +321,12 @@ additional schedule and savings-target columns.
   distinguishes a missed schedule from an actual past-due statement and shows the
   statement total, confirmed payments, pending bank matches, and remaining amount.
   Future monthly card payments are explicitly estimated from known closing/due dates
-  and scheduled purchases or refunds. Partial bank responses preserve coherent
+  and scheduled purchases or refunds. Completed purchases awaiting a bank match also
+  count toward the card's estimated payment, using their original purchase dates
+  and that card's statement cycle and autopay settings. The reported bank balance
+  stays unchanged; a pending or posted bank replacement counts the purchase once.
+  This applies to linked USD/PHP cards, while manual cards use their updated balances.
+  Partial bank responses preserve coherent
   last-known statement details as stale; a new cycle never inherits an old amount.
   A statement's projected debt reduction uses only its assigned funding. If a
   reserve covers part of a payment and no account funds the rest, the remaining
