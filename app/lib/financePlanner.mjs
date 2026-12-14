@@ -2060,6 +2060,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
   // reported debt will not contain it until the bank supplies its receipt.
   // Carry that debt independently of the visible date window and Done flags.
   const unreportedCardPurchases = [];
+  const unreportedCandidates = [];
   const unreportedIds = new Set();
   for (const transaction of cardPaymentTransactions) {
     const account = cardAccountsById.get(Number(transaction.accountId));
@@ -2078,11 +2079,22 @@ export function buildPlanRows(plan, document, rate, options = {}) {
       currency: transaction.currency, kind: transaction.kind, amount: Number(transaction.amount),
     };
     if (["transfer", "conversion"].includes(owner.kind)) continue;
+    unreportedCandidates.push({ transaction, owner });
+  }
+  for (const { transaction, owner } of unreportedCandidates) {
     const confirmed = postedCardActivity.filter((receipt) => !receipt.awaitingBankSync &&
       Number(receipt.accountId) === Number(transaction.accountId) && receipt.currency === transaction.currency &&
       receipt.kind === transaction.kind && (exactPlanTransaction(owner, receipt) || scheduledPlanTransaction(owner, receipt) ||
         forecastMatchesTransaction(owner, receipt)));
-    if (confirmed.length === 1) continue;
+    if (confirmed.length === 1) {
+      const receipt = confirmed[0];
+      const explicit = exactPlanTransaction(owner, receipt) || scheduledPlanTransaction(owner, receipt);
+      const uniqueOwner = unreportedCandidates.filter((candidate) => forecastMatchesTransaction(candidate.owner, receipt)).length === 1 &&
+        forecasts.filter((row) => forecastMatchesTransaction(row, receipt)).length <= 1;
+      // Repeated amounts and merchants cannot let one generic bank receipt
+      // erase several local purchases, including owners outside this view.
+      if (explicit || uniqueOwner) continue;
+    }
     unreportedCardPurchases.push({ ...transaction, unreportedCardPurchase: true, amount: roundMoney(transaction.amount) });
   }
   const unreportedCardActivity = unreportedCardPurchases.map((transaction) => ({

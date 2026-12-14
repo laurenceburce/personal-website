@@ -6010,3 +6010,45 @@ test("local card-payment transfers cannot become unreported card purchases", () 
   assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
     .map((row) => [row.date, row.amount]), [["2027-01-11", 1736.07]]);
 });
+
+function competingLocalCardPurchaseFixture({ futureOnly = false, withEntry = true } = {}) {
+  const fixture = historicalLocalCardPurchaseFixture({ withEntry });
+  const { plan, accounts } = fixture;
+  accounts[1].nativeCurrentBalance = 100;
+  const first = { ...fixture.receipt, amount: 100 };
+  const second = { ...first, id: 60006, planRowId: "entry:flight-two" };
+  if (withEntry) {
+    plan.entries[0].amount = 100;
+    plan.entries.push({ ...plan.entries[0], id: "flight-two" });
+    plan.completedRows.push({ ...plan.completedRows[0], rowId: "entry:flight-two" });
+  }
+  if (futureOnly) plan.startDate = "2027-01-01";
+  return { ...fixture, locals: [first, second], futureOnly };
+}
+
+test("one ambiguous posted bank receipt cannot clear two local card purchase commitments", () => {
+  for (const setup of [{}, { futureOnly: true }, { futureOnly: true, withEntry: false }]) {
+    const { today, plan, document, accounts, locals, futureOnly } = competingLocalCardPurchaseFixture(setup);
+    const posted = { id: 60007, date: locals[0].date, merchant: locals[0].merchant, accountId: locals[0].accountId,
+      kind: "expense", amount: 100, currency: "USD", provider: "plaid" };
+    const transactions = [...locals, posted];
+    const rows = buildPlanRows(plan, document, 63, { today, accounts,
+      transactions: futureOnly ? [] : transactions, creditCardPaymentTransactions: transactions });
+    assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+      .map((row) => [row.date, row.amount]), [["2027-01-11", 300]],
+      "the ambiguous bank receipt leaves both local commitments available for review, including outside the visible range");
+  }
+});
+
+test("an explicitly linked posted receipt clears only its own local card purchase commitment", () => {
+  for (const setup of [{}, { futureOnly: true }, { futureOnly: true, withEntry: false }]) {
+    const { today, plan, document, accounts, locals, futureOnly } = competingLocalCardPurchaseFixture(setup);
+    const posted = { ...locals[0], id: 60007, provider: "plaid", awaitingBankSync: false };
+    const transactions = [...locals, posted];
+    const rows = buildPlanRows(plan, document, 63, { today, accounts,
+      transactions: futureOnly ? [] : transactions, creditCardPaymentTransactions: transactions });
+    assert.deepEqual(rows.filter((row) => row.source === "creditCardDue" && row.estimated)
+      .map((row) => [row.date, row.amount]), [["2027-01-11", 200]],
+      "the bank balance contains the linked purchase while the other local purchase remains unpaid");
+  }
+});
