@@ -625,6 +625,49 @@ const livePlanner = (entries = [], completed = []) => {
   return document;
 };
 
+test("recording a future conversion early preserves its original occurrence and actual native receipt", async () => {
+  const actualDate = "2026-12-14";
+  for (const recurrence of ["once", "payday"]) {
+    const conversion = entry({ id: "advance-conversion", date: "2026-12-18", description: "Convertion",
+      kind: "conversion", accountId: null, currency: "USD", amount: 900, receivedAmount: null,
+      fromAccountId: 1, toAccountId: 2, recurrence });
+    const rowId = recurrence === "once" ? "entry:advance-conversion" : "entry:advance-conversion:2026-12-18";
+    const document = livePlanner([conversion], [{ rowId, completedAt: `${actualDate}T12:00:00.000Z` }]);
+    document.salary = { payFrequency: "biweekly", firstPayDate: "2026-12-18", currency: "USD", amount: 0 };
+    Object.assign(document.plans[0], { startDate: "2026-12-01", endDate: "2027-01-03",
+      rowOverrides: [{ rowId, date: actualDate, description: "Convertion", amount: 900, receivedAmount: 57653.10 }] });
+    const accounts = [{ ...bank(1, 1290.71), currency: "USD" }, manual(2, "savings", 5646.06)];
+    const before = structuredClone(document);
+    const store = ledger(accounts, document);
+    await store.refresh(actualDate);
+    const firstRows = store.rows();
+    assert.deepEqual(firstRows.map((row) => [row.source_plan_row_id, row.transaction_date, row.kind, row.amount]), [
+      [rowId, actualDate, "expense", 900], [rowId, actualDate, "income", 57653.10],
+    ]);
+    assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [1290.71, 63299.16],
+      "recording updates the manual receiving account while retaining the reported funding balance");
+    assert.equal(firstRows.find((row) => row.kind === "expense").plan_provisional, 1);
+    assert.equal(firstRows.find((row) => row.kind === "income").plan_provisional, 0);
+    store.setRate(80);
+    await store.refresh("2026-12-15");
+    assert.deepEqual(store.rows().map((row) => [row.id, row.amount]), firstRows.map((row) => [row.id, row.amount]),
+      "refreshes retain the recorded receiving amount instead of applying a new reference rate");
+    accounts[0].current_balance = 390.71;
+    const imported = { id: 900, transaction_date: "2026-12-17", account_id: 1, kind: "expense", amount: 900,
+      currency: "USD", merchant: "REMITLY TRANSFER", category: "Transfer", external_provider: "plaid",
+      external_transaction_id: `advance-${recurrence}` };
+    store.add(imported);
+    await store.refresh("2026-12-17");
+    await store.refresh("2026-12-18");
+    assert.equal(store.rows().length, 2, "the later bank debit replaces the provisional debit rather than adding another payment");
+    assert.equal(store.rows().find((row) => row.kind === "expense").id, imported.id);
+    assert.equal(store.rows().find((row) => row.kind === "expense").source_plan_row_id, rowId);
+    assert.equal(store.rows().find((row) => row.kind === "income").id, firstRows.find((row) => row.kind === "income").id);
+    assert.deepEqual(store.accounts().map((row) => row.nativeCurrentBalance), [390.71, 63299.16]);
+    assert.deepEqual(document, before, "the recurring source date and occurrence override stay unchanged");
+  }
+});
+
 test("a confirmed linked salary receipt preserves the bank balance and adopts its later bank deposit once", async () => {
   const scheduledRowId = `salary:${today}`;
   const receipt = entry({ id: "salary-receipt", description: "Salary", kind: "income", amount: 100,

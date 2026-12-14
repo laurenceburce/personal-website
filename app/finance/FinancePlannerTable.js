@@ -736,9 +736,12 @@ export default function FinancePlannerTable({
           const manualEntry = !pendingFunding && (row.source === "manual" || row.planGenerated) && plan.entries?.find((entry) => entry.id === row.entryId);
           const entryToEdit = manualEntry?.kind === "conversion" && (!manualEntry.recurrence || manualEntry.recurrence === "once") && row.recordedConversionAmount > 0
             ? { ...manualEntry, receivedAmount: row.recordedConversionAmount } : manualEntry;
-          const editableOccurrence = !pendingFunding && row.editable && (["salary", "bill", "allocation", "reserve"].includes(row.source) || (row.source === "manual" && row.recurring));
-          const canRecord = !pendingFunding && !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && onRecord && (['salary', 'bill', 'creditCardDue'].includes(row.source) ||
-            (row.source === "manual" && row.kind === "transfer" && row.amountMode === "cardBalance"));
+          const editableOccurrence = !pendingFunding && row.editable && (["salary", "bill", "allocation", "reserve"].includes(row.source) ||
+            (row.source === "manual" && (row.recurring || row.isOverride)));
+          const canRecord = !pendingFunding && !row.bankPending && !row.bankPendingRemoved && !recorded(row, today) && onRecord &&
+            (["salary", "bill", "allocation", "reserve", "creditCardDue"].includes(row.source) || Boolean(manualEntry));
+          const recordLabel = row.kind === "conversion" ? "Record conversion" : row.kind === "transfer" ? "Record transfer"
+            : row.kind === "income" ? "Record receipt" : "Record payment";
           const canToggle = !pendingFunding && !row.bankPending && !row.bankPendingRemoved && onToggleComplete && row.source !== "creditCardDue" && row.completionSource !== "transaction" &&
             !(row.manualPlannerSource && recorded(row, today));
           const canEdit = manualEntry || editableOccurrence;
@@ -766,8 +769,8 @@ export default function FinancePlannerTable({
               <div className="fpt-description-line"><div className="fpt-description-title"><strong>{description}</strong>
                 {(actions || canRecord || canReorder) && <FinancePlannerRowActions label={description} containerRef={panelRef}>
                 {canRecord && <button type="button" className="fpt-record" disabled={busy}
-                  aria-label={`Record ${row.kind === "income" ? "receipt" : "payment"}: ${description}`} onClick={() => !busy && onRecord(row)}>
-                  {row.kind === "income" ? "Record receipt" : "Record payment"}</button>}
+                  aria-label={`${recordLabel}${row.date > today ? " early" : ""}: ${description}`} onClick={() => !busy && onRecord(row)}>
+                  {row.date > today ? "Record early" : recordLabel}</button>}
                   {canEdit && <button type="button" disabled={busy || !(editableOccurrence ? onEditOccurrence : onEdit)}
                     aria-label={editableOccurrence ? `Edit this occurrence: ${description}` : `Edit ${description}`}
                     onClick={() => { if (!busy) editableOccurrence ? onEditOccurrence?.(row) : onEdit?.(entryToEdit); }}>Edit</button>}

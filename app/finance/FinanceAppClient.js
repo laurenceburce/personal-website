@@ -1270,7 +1270,8 @@ export default function FinanceAppClient({
     const entry = row.entryId && plan.entries.find((item) => item.id === row.entryId);
     if (!row.completed && entry && (["transfer", "conversion"].includes(entry.kind)
       ? !entry.fromAccountId || !entry.toAccountId : !entry.accountId)) {
-      if (!entry.recurrence || entry.recurrence === "once") open({ type: "entry", recording: true, entry });
+      if (!entry.recurrence || entry.recurrence === "once") open({ type: "entry", recording: true,
+        entry: { ...entry, date: row.date > today ? today : row.date, amount: row.amount, amountMode: "fixed" } });
       else setError("Choose the accounts in this recurring entry before recording an occurrence.");
       return;
     }
@@ -1278,15 +1279,9 @@ export default function FinanceAppClient({
       recordScheduledRow(row);
       return;
     }
-    if (!row.completed && row.entryId && row.date > today) {
-      if (entry && (!entry.recurrence || entry.recurrence === "once")) {
-        open({ type: "entry", recording: true, entry: { ...entry, date: today, amount: row.amount, amountMode: "fixed" } });
-        return;
-      }
-      if (entry) {
-        open({ type: "occurrence", planId: plan.id, recording: true, row: { ...row, date: today } });
-        return;
-      }
+    if (!row.completed && row.date > today) {
+      recordScheduledRow(row);
+      return;
     }
     const rowId = row.completionKey || row.id;
     const completedRows = (plan.completedRows || []).filter(
@@ -1305,6 +1300,25 @@ export default function FinanceAppClient({
       completedRows: entry.recurrence && entry.recurrence !== "once" ? plan.completedRows : completedRows });
   };
   function recordScheduledRow(row) {
+    const entry = row.entryId && plan.entries.find((item) => item.id === row.entryId);
+    if (entry && row.amountMode !== "cardBalance") {
+      const suffix = row.currency === "PHP" ? "Php" : "Usd";
+      const accountId = row.accountId || plan.accountLinks?.[`available${suffix}AccountId`];
+      const missingAccounts = ["transfer", "conversion"].includes(row.kind)
+        ? !row.fromAccountId || !row.toAccountId : !accountId;
+      if (missingAccounts) {
+        if (!entry.recurrence || entry.recurrence === "once") open({ type: "entry", recording: true,
+          entry: { ...entry, date: row.date > today ? today : row.date, amount: row.amount, amountMode: "fixed" } });
+        else setError("Choose the accounts in this recurring entry before recording an occurrence.");
+        return;
+      }
+      open({ type: "occurrence", planId: plan.id, recording: true, row });
+      return;
+    }
+    if (["allocation", "reserve"].includes(row.source)) {
+      open({ type: "occurrence", planId: plan.id, recording: true, row });
+      return;
+    }
     const cardPayment = row.source === "creditCardDue" || (row.kind === "transfer" &&
       accounts.some((account) => Number(account.id) === Number(row.toAccountId) && account.type === "credit"));
     const suffix = row.currency === "PHP" ? "Php" : "Usd";
@@ -2290,6 +2304,7 @@ export default function FinanceAppClient({
               busy={busy}
               disabled={!state.configured}
               recording={Boolean(modal.recording)}
+              today={today}
             />
           )}
           {(modal.type === "delete" || modal.type === "deleteEntry") && (

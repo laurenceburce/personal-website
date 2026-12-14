@@ -1373,7 +1373,8 @@ test("transaction menu and recording controls sit beside the description title",
   assert.ok(menu);
   assert.equal(menu.props.label, "Internet");
   assert.equal(menu.props.containerRef, get().props.ref, "actions mount outside the scrolling and zoomed table, inside the planner");
-  assert.ok(find(menu, (node) => node.props?.["aria-label"] === "Record payment: Internet"));
+  assert.ok(find(menu, (node) => node.props?.["aria-label"] === "Record payment early: Internet"));
+  assert.ok(button(menu, "Record early"));
   assert.ok(button(menu, "Mark done"));
   assert.equal(find(get(), (node) => node.props?.className === "fpt-actions"), undefined);
 });
@@ -1601,8 +1602,27 @@ test("record and editable recurring actions pass the original row and entry with
   const payCalls = [];
   const payment = row();
   const pay = harness({ rows: [payment], onRecord: (value) => payCalls.push(value) });
-  find(pay(), (node) => node.props?.["aria-label"] === "Record payment: Internet").props.onClick();
+  find(pay(), (node) => node.props?.["aria-label"] === "Record payment early: Internet").props.onClick();
   assert.deepEqual(payCalls, [payment]);
+});
+
+test("future custom conversions and transfers offer recording early and overridden once entries edit their occurrence", () => {
+  for (const kind of ["conversion", "transfer", "income", "expense"]) {
+    const entry = { id: "custom", kind, description: "Scheduled custom", amount: 900, currency: "USD", date: "2026-11-20" };
+    const planned = row({ id: "entry:custom", source: "manual", entryId: entry.id, kind, description: entry.description });
+    let recorded, edited;
+    const get = harness({ plan: { ...plan, entries: [entry] }, rows: [planned], onRecord(value) { recorded = value; } });
+    const early = button(get(), "Record early");
+    assert.ok(early, `${kind} can be recorded before its scheduled date`);
+    early.props.onClick();
+    assert.equal(recorded, planned);
+    const overridden = { ...planned, date: today, editable: true, isOverride: true, completed: true,
+      completionSource: "plan", originalDate: entry.date };
+    const corrected = harness({ plan: { ...plan, entries: [entry] }, rows: [overridden],
+      onEditOccurrence(value) { edited = value; } });
+    find(corrected(), (node) => node.props?.["aria-label"] === "Edit this occurrence: Scheduled custom").props.onClick();
+    assert.equal(edited, overridden, "editing a recorded once entry retains its actual-date override");
+  }
 });
 
 test("editing a completed one-time conversion prefills its recorded received amount without changing the saved entry", () => {
@@ -1623,7 +1643,7 @@ test("bank matched rows cannot reopen and busy financial controls cannot invoke 
   const get = harness({ rows: [actual], onToggleComplete: () => calls.push("toggle") });
   assert.equal(button(get(), "Reopen"), undefined);
   const busy = harness({ rows: [row()], busy: true, onRecord: () => calls.push("record"), onToggleComplete: () => calls.push("toggle") });
-  const record = find(busy(), (node) => node.props?.["aria-label"] === "Record payment: Internet");
+  const record = find(busy(), (node) => node.props?.["aria-label"] === "Record payment early: Internet");
   assert.equal(record.props.disabled, true);
   record.props.onClick();
   button(busy(), "Mark done").props.onClick();

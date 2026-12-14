@@ -162,3 +162,36 @@ test("conversion occurrence editor prefills actual receipt and saves or clears o
   tree = render(); tree.props.onSubmit({ preventDefault() {} });
   assert.equal(saved.receivedAmount, null, "clearing an occurrence overrides a series amount with the reference estimate");
 });
+
+test("recording a conversion early keeps its scheduled identity and validates the actual transaction date", () => {
+  const states = [];
+  let cursor = 0, saved;
+  const Component = load(filename, { ...require("react"), useState(initial) {
+    const index = cursor++;
+    if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
+    return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
+  } }).default;
+  const scheduled = { ...row, id: "entry:convert:2026-12-18", source: "manual", kind: "conversion", recurring: true,
+    date: "2026-12-18", originalDate: "2026-12-18", description: "Convertion", amount: 900, originalAmount: 400 };
+  const before = structuredClone(scheduled);
+  const render = () => { cursor = 0; return Component({ row: scheduled, plan: { ...plan, continuous: true },
+    recording: true, today: "2026-12-14", onSave(value) { saved = value; } }); };
+  let tree = render();
+  const date = (tree) => find(tree, (node) => node.type === "input" && node.props.type === "date");
+  assert.equal(date(tree).props.value, "2026-12-14");
+  assert.equal(date(tree).props.max, "2026-12-14");
+  assert.equal(find(tree, (node) => node.props?.label === "Transaction date").props.hint,
+    "Scheduled for Dec 18, 2026. Other scheduled dates stay the same.");
+  assert.equal(find(tree, (node) => node.props?.label === "Amount · USD").props.children.props.value, "900");
+  date(tree).props.onChange({ target: { value: "2026-12-15" } });
+  tree = render(); tree.props.onSubmit({ preventDefault() {} });
+  assert.equal(saved, undefined);
+  assert.ok(find(render(), (node) => node.props?.role === "alert"));
+  date(tree).props.onChange({ target: { value: "2026-12-14" } });
+  const received = find(tree, (node) => node.props?.label === "Amount received · PHP");
+  received.props.children.props.onChange({ target: { value: "57563.10" } });
+  tree = render(); tree.props.onSubmit({ preventDefault() {} });
+  assert.deepEqual(saved, { rowId: scheduled.id, date: "2026-12-14", description: "Convertion", amount: 900,
+    receivedAmount: 57563.1, recordNow: true });
+  assert.deepEqual(scheduled, before);
+});

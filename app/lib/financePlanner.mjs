@@ -1185,15 +1185,30 @@ export function withBankPendingFundingRows(plan, rows = [], accounts = [], trans
   };
   const groups = [];
   const consumedManual = new Set();
-  for (const receipt of manual) {
+  const confirmedReplacement = (receipt) => history.some((transaction) => !transaction.pending && !transaction.awaitingBankSync &&
+    Boolean(transaction.provider || transaction.external_provider) && transaction.kind === "expense" &&
+    Number(transaction.accountId) === Number(receipt.accountId) && transaction.currency === receipt.currency &&
+    Math.abs(Number(transaction.amount) - Number(receipt.amount)) < 0.005 &&
+    String(transaction.planId) === String(receipt.planId) && String(transaction.planRowId) === String(receipt.planRowId));
+  const eligibleManual = manual.filter((receipt) => {
     const owner = ownerFor(receipt);
-    if (owner?.bankPending && !owner.pendingBankFunding) continue;
-    // A confirmed posted replacement already changes the provider balance.
-    // A still-loaded provisional copy cannot reserve the same withdrawal again.
-    if (history.some((transaction) => !transaction.pending && !transaction.awaitingBankSync && Boolean(transaction.provider || transaction.external_provider) &&
-        transaction.kind === "expense" && Number(transaction.accountId) === Number(receipt.accountId) &&
-        transaction.currency === receipt.currency && Math.abs(Number(transaction.amount) - Number(receipt.amount)) < 0.005 &&
-        (String(transaction.planId) === String(receipt.planId) && String(transaction.planRowId) === String(receipt.planRowId)))) continue;
+    return !(owner?.bankPending && !owner.pendingBankFunding) && !confirmedReplacement(receipt);
+  });
+  const exactHeldCandidates = new Map();
+  for (const receipt of eligibleManual) {
+    const accountId = Number(receipt.accountId);
+    const held = capacity.get(accountId);
+    if (held == null || Math.abs(held - Number(receipt.amount)) >= 0.005) continue;
+    const candidates = exactHeldCandidates.get(accountId) || [];
+    candidates.push(receipt);
+    exactHeldCandidates.set(accountId, candidates);
+  }
+  // A newly recorded withdrawal that uniquely explains the whole remaining
+  // hold takes priority over smaller, older commitments awaiting a feed match.
+  // Provider authorizations have already claimed their funds above.
+  const exactHeldOwners = new Set([...exactHeldCandidates.values()].filter((candidates) => candidates.length === 1).flat());
+  for (const receipt of [...eligibleManual].sort((first, second) => Number(exactHeldOwners.has(second)) - Number(exactHeldOwners.has(first)))) {
+    const owner = ownerFor(receipt);
     const key = `${receipt.planId}:${receipt.planRowId}:${receipt.accountId}:${receipt.currency}`;
     if (consumedManual.has(key)) continue;
     consumedManual.add(key);

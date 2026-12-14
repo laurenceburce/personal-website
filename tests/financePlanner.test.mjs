@@ -234,6 +234,103 @@ test("all five unreflected checking withdrawals reconcile from posted funds with
   assert.deepEqual({ accounts, plan, transactions, owners, future }, before);
 });
 
+test("an early recorded conversion owns its anonymous bank hold once across view ranges", () => {
+  const today = "2026-12-14";
+  const document = { salary: { payFrequency: "biweekly", firstPayDate: "2026-12-18", currency: "USD", amount: 0 }, bills: [], allocations: [] };
+  for (const recurrence of ["once", "payday"]) {
+    const entry = { id: "advance-conversion", date: "2026-12-18", description: "Convertion", kind: "conversion",
+      currency: "USD", amount: 900, fromAccountId: 1, toAccountId: 2, recurrence };
+    const rowId = recurrence === "once" ? "entry:advance-conversion" : "entry:advance-conversion:2026-12-18";
+    const plan = { id: "live", continuous: true, balanceMode: "live", startDate: "2026-12-01", endDate: "2027-01-03",
+      includeIncome: false, includeTransactions: true, includeAnnualReserve: false, includeAllocations: false,
+      entries: [entry], accountLinks: { availableUsdAccountId: 1, availablePhpAccountId: 2 },
+      rowOverrides: [{ rowId, date: today, description: "Convertion", amount: 900, receivedAmount: 57653.10 }],
+      completedRows: [{ rowId, completedAt: `${today}T12:00:00Z` }] };
+    const accounts = [{ id: 1, name: "Checking", type: "checking", currency: "USD", isLinked: true,
+      nativeCurrentBalance: 1290.71, nativeAvailableBalance: 390.71 },
+    { id: 2, name: "RCBC", type: "savings", currency: "PHP", isLinked: false, nativeCurrentBalance: 63299.16 }];
+    const receipts = [{ id: 201, date: today, accountId: 1, kind: "expense", currency: "USD", amount: 900,
+      merchant: "Convertion", planId: plan.id, planRowId: rowId, planGenerated: true, awaitingBankSync: true },
+    { id: 202, date: today, accountId: 2, kind: "income", currency: "PHP", amount: 57653.10,
+      merchant: "Convertion", planId: plan.id, planRowId: rowId, planGenerated: true, manualPlannerSource: true }];
+    const before = structuredClone({ plan, accounts, receipts });
+    for (const startDate of ["2026-12-01", today, "2026-12-15"]) {
+      const chosen = { ...plan, startDate };
+      const rows = buildPlanRows(chosen, document, 64, { today, accounts, transactions: receipts, matchingTransactions: receipts });
+      const funded = withBankPendingFundingRows(chosen, rows, accounts, receipts, { today });
+      assert.equal(funded.some((row) => row.unexplainedBankPendingFunds), false,
+        "the explicitly recorded conversion explains the full anonymous 900 bank hold");
+      const pending = funded.filter((row) => row.pendingBankFunding);
+      assert.equal(pending.length, 1);
+      assert.equal(pending[0].linkedPlanRowId, rowId);
+      assert.deepEqual(pending[0].pendingBankFunding, [{ accountId: 1, currency: "USD", amount: 900 }]);
+      assert.equal(pending[0].date, today);
+      assert.equal(pending[0].receivedAmount, 57653.10);
+      assert.equal(funded.some((row) => row.id === rowId && row.date === "2026-12-18"), false,
+        "the original scheduled date cannot retain another forecast for the recorded occurrence");
+      const projection = buildAccountPlan(chosen, document, 64, { today, accounts, rows: funded });
+      const current = projection.rows.filter((row) => row.date <= today).at(-1);
+      assert.equal(current.accountBalances[1], 390.71);
+      assert.equal(current.accountBalances[2], 63299.16, "the recorded PHP receipt is not credited twice");
+      const analytics = getLivePlannerAnalytics({ accounts, rows: projection.rows, today,
+        range: { startDate: today, endDate: today } });
+      assert.equal(analytics.accounts.find((account) => account.id === 1).projected, 390.71);
+      assert.equal(analytics.accounts.find((account) => account.id === 2).projected, 63299.16);
+      if (recurrence === "payday") assert.equal(funded.find((row) => row.id === "entry:advance-conversion:2027-01-01").amount, 900,
+        "recording December 18 early leaves the January 1 recurring occurrence intact");
+    }
+    const postedAccounts = accounts.map((account) => account.id === 1
+      ? { ...account, nativeCurrentBalance: 390.71, nativeAvailableBalance: 390.71 } : account);
+    const posted = [{ ...receipts[0], provider: "plaid", planGenerated: false, awaitingBankSync: false }, receipts[1]];
+    const settled = withBankPendingFundingRows(plan,
+      buildPlanRows(plan, document, 64, { today, accounts: postedAccounts, transactions: posted }), postedAccounts, posted, { today });
+    assert.equal(settled.some((row) => row.pendingBankFunding || row.unexplainedBankPendingFunds), false);
+    const projected = buildAccountPlan(plan, document, 64, { today, accounts: postedAccounts, rows: settled });
+    assert.equal(projected.rows.filter((row) => row.date <= today).at(-1).accountBalances[1], 390.71);
+    assert.deepEqual({ plan, accounts, receipts }, before);
+  }
+});
+
+test("a unique recorded withdrawal matching the remaining bank hold takes priority over smaller old commitments", () => {
+  const today = "2026-12-14";
+  const plan = { id: "live", continuous: true, startDate: "2026-12-01", endDate: "2026-12-31",
+    entries: [{ id: "old", date: "2026-12-04", description: "Old withdrawal", kind: "expense", amount: 500,
+      currency: "USD", accountId: 1 },
+    { id: "early", date: today, description: "New withdrawal", kind: "expense", amount: 900,
+      currency: "USD", accountId: 1 }] };
+  const accounts = [{ id: 1, name: "Checking", type: "checking", currency: "USD", isLinked: true,
+    nativeCurrentBalance: 1290.71, nativeAvailableBalance: 390.71 }];
+  const old = { id: 1, date: "2026-12-04", accountId: 1, currency: "USD", kind: "expense", amount: 500,
+    merchant: "Old withdrawal", planId: plan.id, planRowId: "entry:old", awaitingBankSync: true };
+  const early = { ...old, id: 2, date: today, amount: 900, merchant: "New withdrawal", planRowId: "entry:early" };
+  for (const receipts of [[old, early], [early, old]]) {
+    const before = structuredClone({ plan, accounts, receipts });
+    const rows = withBankPendingFundingRows(plan, [], accounts, receipts, { today });
+    assert.deepEqual(rows.map((row) => [row.linkedPlanRowId, row.amount]), [["entry:early", 900]],
+      "one unique full-hold commitment explains the hold regardless of transaction feed order");
+    assert.equal(rows.some((row) => row.unexplainedBankPendingFunds), false);
+    assert.deepEqual({ plan, accounts, receipts }, before);
+
+    const authorization = { id: 3, date: today, accountId: 1, currency: "USD", kind: "expense", amount: 100,
+      merchant: "Grocery authorization", provider: "plaid", pending: true };
+    const withAuthorization = accounts.map((account) => ({ ...account, nativeAvailableBalance: 290.71 }));
+    const reserved = withBankPendingFundingRows(plan, [], withAuthorization, [...receipts, authorization], { today });
+    assert.equal(reserved.find((row) => row.linkedPlanRowId === "entry:early").amount, 900);
+    assert.equal(reserved.find((row) => row.pendingTransactionIds?.includes(3)).amount, 100,
+      "an actual provider authorization retains its allocation before the full remaining hold is matched");
+    assert.equal(reserved.some((row) => row.unexplainedBankPendingFunds), false);
+  }
+  const smaller = { ...early, amount: 800 };
+  for (const [receipts, expected] of [
+    [[old, smaller], [["entry:old", 500], [null, 400]]],
+    [[smaller, old], [["entry:early", 800], [null, 100]]],
+  ]) {
+    const rows = withBankPendingFundingRows(plan, [], accounts, receipts, { today });
+    assert.deepEqual(rows.map((row) => [row.linkedPlanRowId ?? null, row.amount]), expected,
+      "without a unique full-hold match, existing partial allocation and residual evidence stay unchanged");
+  }
+});
+
 test("pending provider authorizations share the existing PayPal, conversion and card funding commitments once", () => {
   const { today, accounts, plan } = receivedCardPaymentFixture();
   const chosen = { ...plan, entries: [{ id: "convert", date: "2026-12-04", kind: "conversion", amount: 500,

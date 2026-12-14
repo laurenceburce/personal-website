@@ -1652,6 +1652,7 @@ test("manual row completion persists its stable key without changing any forecas
     ],
     plans: [{ ...base, completedRows: [] }],
   });
+  props.today = "2026-11-06";
   const renderWorkspace = workspaceHarness(props);
   const ledger = (tree) =>
     findElement(tree, (node) => node.type?.name === "FinancePlannerTable");
@@ -2888,6 +2889,56 @@ test("recording part of a live card payment retains the future balance target", 
   assert.equal(saved.plans[0].entries[1].amount, 100);
   assert.equal(saved.plans[0].completedRows.length, 1);
   assert.equal(saved.plans[0].completedRows[0].rowId, `entry:${form.props.entry.id}`);
+});
+
+test("recording an overridden payday conversion early changes only that stable occurrence", async () => {
+  const today = "2026-12-14";
+  const base = fixture("plans", 0).snapshot.document.plans[0];
+  const entry = { id: "conversion", date: "2026-12-04", description: "Convertion", kind: "conversion", amount: 400,
+    currency: "USD", fromAccountId: 1, toAccountId: 34, recurrence: "payday" };
+  const rowId = "entry:conversion:2026-12-18";
+  const plan = { ...base, continuous: true, balanceMode: "live", startDate: "2026-12-01", endDate: "2027-01-04",
+    includeTransactions: true, entries: [entry], accountLinks: { availableUsdAccountId: 1, availablePhpAccountId: 34 },
+    rowOverrides: [{ rowId, date: "2026-12-18", description: "Convertion", amount: 900, receivedAmount: null }] };
+  const props = fixture("plans", 0, { plans: [plan], bills: [],
+    salary: { amount: 1000, currency: "USD", payFrequency: "biweekly", firstPayDate: "2026-12-04" } }, { balanceAsOf: today, accounts: [
+    { id: 1, name: "Checking", type: "checking", currency: "USD", nativeCurrentBalance: 1190.71,
+      nativeAvailableBalance: 290.71, isLinked: true },
+    { id: 34, name: "RCBC", type: "checking", currency: "PHP", nativeCurrentBalance: 5646.06 },
+  ] });
+  props.today = today;
+  props.initialPlanActivity.balanceHistoryThrough = today;
+  const renderWorkspace = workspaceHarness(props);
+  const ledger = findElement(renderWorkspace(), (node) => node.type?.name === "FinancePlannerTable");
+  const scheduled = ledger.props.rows.find((row) => row.id === rowId);
+  assert.equal(scheduled.amount, 900);
+  const before = structuredClone(props);
+  ledger.props.onRecord(scheduled);
+  const form = findElement(renderWorkspace(), (node) => node.type?.name === "FinancePlanOccurrenceForm");
+  assert.ok(form);
+  assert.equal(form.props.recording, true);
+  assert.equal(form.props.today, today);
+  assert.equal(form.props.row.id, rowId);
+  assert.equal(form.props.row.date, "2026-12-18", "opening the dialog retains the scheduled identity");
+  assert.equal(form.props.row.amount, 900, "the occurrence override takes precedence over the series amount");
+  assert.deepEqual(props, before);
+  const originalFetch = globalThis.fetch;
+  let saved;
+  globalThis.fetch = async (url, options) => {
+    if (options?.method === "PUT") { saved = JSON.parse(options.body).document;
+      return { ok: true, json: async () => ({ ...props.snapshot, document: saved, revision: 2 }) }; }
+    return { ok: true, json: async () => url.startsWith("/api/finance/activity") ? props.initialActivity
+      : { ...props.initialPlanActivity, transactions: [] } };
+  };
+  try { await form.props.onSave({ rowId, date: today, description: "Convertion", amount: 900, receivedAmount: 57563.1, recordNow: true }); }
+  finally { globalThis.fetch = originalFetch; }
+  assert.deepEqual(saved.plans[0].entries, [entry], "recording early leaves the repeating schedule intact");
+  assert.deepEqual(saved.plans[0].rowOverrides, [{ rowId, date: today, description: "Convertion", amount: 900, receivedAmount: 57563.1 }]);
+  assert.equal(saved.plans[0].completedRows.at(-1).rowId, rowId);
+  const rows = planner.buildPlanRows(saved.plans[0], saved, 63, { today, accounts: props.initialActivity.accounts });
+  assert.equal(rows.find((row) => row.id === rowId).date, today);
+  assert.equal(rows.find((row) => row.id === "entry:conversion:2027-01-01").amount, 400,
+    "the next payday's conversion keeps its existing default");
 });
 
 

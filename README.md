@@ -279,6 +279,11 @@ additional schedule and savings-target columns.
   replaces the generated record once. Known recorded entries remain in the dated
   transaction history while awaiting that match. Use **Record payment** or **Record receipt**
   to enter the actual date and amount, including early or partial payments.
+  Future rows offer **Record early**. Enter when the transaction actually happened;
+  conversions also accept the actual amount received in the destination currency.
+  Recording an occurrence keeps its original schedule identity and later recurring
+  dates. Its linked bank withdrawal can replace matching **Other pending bank funds**,
+  so the held funds and the original future occurrence do not deduct money twice.
   **Mark done** also records the scheduled account movements for an occurrence
   through today, including savings and annual reserve transfers. Linked movements
   show **Awaiting bank match** with their running balances until a unique bank

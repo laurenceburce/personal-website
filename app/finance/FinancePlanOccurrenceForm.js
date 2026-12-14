@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import FinanceNumberInput from "./FinanceNumberInput";
-import { formatDate, money } from "../lib/financePlanner.mjs";
+import { formatDate, localDate, money } from "../lib/financePlanner.mjs";
 
 function Field({ label, children, hint }) {
   return (
@@ -23,9 +23,10 @@ export default function FinancePlanOccurrenceForm({
   busy,
   disabled,
   recording = false,
+  today = localDate(),
 }) {
   const [draft, setDraft] = useState(() => ({
-    date: row.date,
+    date: recording && row.date > today ? today : row.date,
     description: row.description,
     amount: String(row.overrideRequestedAmount ?? row.grossAmount ?? row.amount ?? 0),
     receivedAmount: String(row.recordedConversionAmount ?? row.receivedAmount ?? ""),
@@ -40,6 +41,8 @@ export default function FinancePlanOccurrenceForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || disabled) return;
+        if (recording && (formatDate(draft.date) === "—" || draft.date > today))
+          return setError("Record a transaction on today’s date or an earlier date. Future transactions stay planned.");
         const received = String(draft.receivedAmount).trim();
         if (row.kind === "conversion" && received && (!Number.isFinite(Number(received)) || Number(received) <= 0 || Number(received) > 999999999))
           return setError("Enter a received amount greater than zero, or leave it blank to use the reference rate.");
@@ -55,10 +58,10 @@ export default function FinancePlanOccurrenceForm({
       }}
     >
       <p className="fp-inline-note">
-        {recording ? "Recording creates the account transactions for this occurrence. " : ""}Changes apply only to this occurrence in {plan.name}. Your recurring
-        {row.recurring
-          ? " entry and its other dates stay the same."
-          : " salary, bills, and savings settings stay the same."}
+        {recording ? "Record the date this transaction actually happened. Matching bank transactions will replace these records. " : ""}Changes apply only to this occurrence in {plan.name}.{" "}
+        {row.recurring ? "Your recurring entry and its other dates stay the same."
+          : row.source === "manual" ? "Other scheduled transactions stay the same."
+          : "Your recurring salary, bills, and savings settings stay the same."}
       </p>
       <Field label="Description">
         <input
@@ -70,12 +73,13 @@ export default function FinancePlanOccurrenceForm({
         />
       </Field>
       <div className="fp-form-grid">
-        <Field label="Date">
+        <Field label={recording ? "Transaction date" : "Date"}
+          hint={recording ? `Scheduled for ${formatDate(row.originalDate || row.scheduledDate || row.date, { year: "numeric" })}. Other scheduled dates stay the same.` : undefined}>
           <input
             type="date"
             required
             min={plan.continuous ? "1900-01-01" : plan.startDate}
-            max={plan.continuous ? "2200-12-31" : plan.endDate}
+            max={recording ? today : plan.continuous ? "2200-12-31" : plan.endDate}
             value={draft.date}
             onChange={(event) => set("date", event.target.value)}
           />
@@ -105,7 +109,7 @@ export default function FinancePlanOccurrenceForm({
       </Field>}
       {error && <p className="fp-alert fp-alert-error" role="alert">{error}</p>}
       <p className="fp-inline-note">
-        Recurring default: {row.originalDescription || row.description} ·{" "}
+        {row.source === "manual" && !row.recurring ? "Scheduled default" : "Recurring default"}: {row.originalDescription || row.description} ·{" "}
         {money(row.originalAmount ?? row.grossAmount ?? row.amount, row.currency)}{" "}
         on {formatDate(row.originalDate || row.date, { year: "numeric" })}.
         {row.source === "reserve" &&
