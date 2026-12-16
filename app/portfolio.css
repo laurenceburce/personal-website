@@ -508,17 +508,32 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
 }
 .project-count { font: 500 .94rem/1.4 Consolas, monospace; color: var(--soft); margin-right: .7rem; }
 .project-count strong { color: var(--brand); }
+.project-controls .project-play { color: var(--brand); }
+.project-controls .project-play:is(:hover, :focus-visible) { color: var(--on-brand); }
 .project-viewport { position: relative; overflow: clip; }
+#projects[data-playing="true"][data-open="false"] .project-viewport:not(:focus-within) {
+  --edge: clamp(12px, 2vw, 30px);
+  mask-image: linear-gradient(90deg, transparent, black var(--edge), black calc(100% - var(--edge)), transparent);
+}
 .project-track {
   position: relative;
   display: flex;
   touch-action: pan-y pinch-zoom;
   margin-right: calc(-1 * var(--gap));
 }
-.project-slide { flex: 0 0 50%; min-width: 0; padding-right: var(--gap); }
+/* Match Embla's integer measurements at the wrap, including fractional gutters. */
+.project-slide {
+  flex: 0 0 50%;
+  flex-basis: round(up, 50%, 1px);
+  min-width: 0;
+  padding-right: var(--gap);
+}
 @media (min-width: 1101px) {
-  /* Leave a pixel per slide for Embla's integer width measurements. */
-  .project-slide { flex-basis: calc(100% / 3 + 1px); padding-right: calc(var(--gap) + 3px); }
+  .project-slide {
+    flex-basis: calc(100% / 3 + 1px);
+    flex-basis: round(up, 100% / 3, 1px);
+    padding-right: calc(var(--gap) + 3px);
+  }
 }
 .project-card {
   position: relative;
@@ -638,11 +653,16 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
 @media (max-width: 680px) {
   #projects { width: calc(100% - var(--gutter)); margin-inline: var(--gutter) 0; }
   #projects .project-bar, #projects .section-content { margin-right: var(--gutter); }
-  .project-slide { flex-basis: 89%; }
+  .project-slide { flex-basis: 89%; flex-basis: round(up, 89%, 1px); }
   .project-art { height: clamp(8rem, 38vw, 11rem); }
   .project-controls { gap: .4rem; }
   .project-count { margin-right: .15rem; font-size: .82rem; }
   .project-controls button { width: 2.75rem; height: 2.75rem; }
+}
+@media (max-width: 379px) {
+  .project-bar { position: relative; }
+  #projects h2::before { margin-bottom: 1rem; }
+  .project-count { position: absolute; top: 0; right: 0; }
 }
 .reach-out {
   padding-block: clamp(4rem, 8vw, 9rem);

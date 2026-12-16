@@ -29,9 +29,13 @@ const vertexSource = `
   attribute vec4 particle;
   uniform float time, scale, span, light;
   uniform vec2 eye;
-  uniform vec2 viewport;
-  uniform vec4 cursor;
+  uniform vec3 wake[3];
   varying vec4 tint;
+
+  float swellAt(vec2 surface, vec3 samplePoint) {
+    vec2 d = (surface - samplePoint.xy) * vec2(6.0 * span, 4.8);
+    return samplePoint.z * exp(-dot(d, d));
+  }
 
   void main() {
     float z = particle.y;
@@ -45,18 +49,14 @@ const vertexSource = `
                  + 0.008 * particle.z;
     float depth = 0.59 / z;
     float u = (particle.x - eye.x) / z;
+    // Follow the sheet in depth, including part of its own undulation. Lift
+    // entire folds together, with a shallow trough trailing the crest.
+    vec2 surface = vec2(0.5 * u + 0.5, 0.04 + (0.59 + eye.y - 0.38 * height) / z);
+    float lift = 0.090 * swellAt(surface, wake[0]) + 0.065 * swellAt(surface, wake[1])
+               - 0.058 * swellAt(surface, wake[2]);
+    height += lift * smoothstep(0.19, 0.36, depth) * (1.0 - smoothstep(0.65, 1.04, depth));
     float v = 0.04 + (0.59 - height + eye.y) / z;
-    // Measure after projection so the disturbance stays circular in screen
-    // space and follows the pointer even on the far side of a ridge.
-    vec2 position = vec2(0.5 * u + 0.5, v);
-    vec2 delta = (position * viewport - cursor.xy) / cursor.z;
-    float distanceToCursor = length(delta);
-    float influence = cursor.w * (1.0 - smoothstep(0.12, 1.0, distanceToCursor));
-    float pulse = sin(14.0 * distanceToCursor - time * 3.6);
-    vec2 push = delta * (0.75 * exp(-6.0 * dot(delta, delta)) + 0.065 * pulse);
-    push.y += 0.074 * pulse - 0.046;
-    position += push * influence * cursor.z / viewport;
-    gl_Position = vec4(position.x * 2.0 - 1.0, 1.0 - 2.0 * position.y, 0.0, 1.0);
+    gl_Position = vec4(u, 1.0 - 2.0 * v, 0.0, 1.0);
 
     // A narrow focal plane keeps the central crests sharp. Spread the light
     // over a wider point sprite as it moves out of focus in either direction.
@@ -71,7 +71,6 @@ const vertexSource = `
     float power = spark * (0.32 + 0.87 * crest) * (0.18 + 1.7 * band * band);
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= 1.0 - 0.48 * farBlur;
-    power *= 1.0 + influence * (1.15 - 0.8 * pulse);
     vec3 cyan = mix(vec3(0.025, 0.38, 0.82), vec3(0.14, 0.98, 1.0), crest);
     vec3 teal = mix(vec3(0.06, 0.33, 0.60), vec3(0.0, 0.60, 0.65), crest);
     tint = vec4(mix(cyan, teal, light), power);
@@ -112,7 +111,7 @@ function createWebGL(canvas) {
   const uniform = name => gl.getUniformLocation(program, name);
   const time = uniform("time");
   const eye = uniform("eye");
-  const cursor = uniform("cursor");
+  const wake = uniform("wake[0]");
   const light = uniform("light");
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -125,7 +124,6 @@ function createWebGL(canvas) {
   return {
     resize(points, scale, span) {
       gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.uniform2f(uniform("viewport"), canvas.clientWidth, canvas.clientHeight);
       gl.uniform1f(uniform("scale"), scale);
       gl.uniform1f(uniform("span"), span);
       if (count !== points.length / 4) {
@@ -133,11 +131,11 @@ function createWebGL(canvas) {
         count = points.length / 4;
       }
     },
-    draw(t, x, y, isLight, pointer) {
+    draw(t, x, y, isLight, samples) {
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(time, t);
       gl.uniform2f(eye, x, y);
-      gl.uniform4f(cursor, pointer.x, pointer.y, pointer.radius, pointer.strength);
+      gl.uniform3fv(wake, samples);
       gl.uniform1f(light, isLight ? 1 : 0);
       gl.blendFunc(gl.ONE, isLight ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
       gl.drawArrays(gl.POINTS, 0, count);
@@ -189,9 +187,9 @@ export default function createWave(host) {
     renderer?.resize(points, scale, span);
     lastTheme = undefined;
   }
-  function draw(t, x, y, light, pointer) {
+  function draw(t, x, y, light, samples) {
     if (!points) return;
-    if (renderer) renderer.draw(t, x, y, light, pointer);
+    if (renderer) renderer.draw(t, x, y, light, samples);
     else if (lastTheme !== light) drawFallback(canvas, points, span, scale, light);
     lastTheme = light;
   }

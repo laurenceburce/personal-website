@@ -4,6 +4,7 @@ import { Skills } from "./SkillsSection";
 import { IconGitHub } from "./icons";
 import { isMagnifierView } from "./magnifierSync";
 import ProjectArt from "./ProjectArt";
+import useProjectGlide from "./useProjectGlide";
 
 const number = value => String(value).padStart(2, "0");
 
@@ -59,9 +60,10 @@ export default function ProjectsSection({ projects }) {
   const [active, setActive] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [viewport, carousel] = useEmblaCarousel({
-    align: "start", loop: true, watchFocus: false,
+    align: "start", loop: true, watchFocus: false, duration: 24,
     breakpoints: { "(prefers-reduced-motion: reduce)": { duration: 0 } }
   });
+  const { playing, setPlaying, enabled, setReading, setFocused } = useProjectGlide(carousel, expanded);
   const attach = useCallback(node => {
     if (!isMagnifierView()) viewport(node);
   }, [viewport]);
@@ -79,16 +81,20 @@ export default function ProjectsSection({ projects }) {
     const source = window.parent.document.querySelector("#projects");
     const targets = section.current.querySelectorAll(".project-track, .project-slide");
     const originals = source.querySelectorAll(".project-track, .project-slide");
-    function mirror() {
-      originals.forEach((el, i) => { targets[i].style.transform = el.style.transform; });
+    function mirror(changes) {
+      originals.forEach((el, i) => {
+        if (targets[i].style.transform !== el.style.transform) targets[i].style.transform = el.style.transform;
+      });
+      if (changes?.every(change => change.attributeName === "style")) return;
       setActive(Number(source.dataset.current));
       setExpanded(source.dataset.open === "true");
+      setPlaying(source.dataset.playing === "true");
     }
     const observer = new MutationObserver(mirror);
-    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ["style", "data-current", "data-open"] });
+    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ["style", "data-current", "data-open", "data-playing"] });
     mirror();
     return () => observer.disconnect();
-  }, []);
+  }, [setPlaying]);
 
   useEffect(() => {
     if (!isMagnifierView()) window.dispatchEvent(new Event("portfolio:project-selection-changed"));
@@ -115,6 +121,11 @@ export default function ProjectsSection({ projects }) {
     section.current.querySelectorAll(".project-toggle")[active].focus();
   }
 
+  function togglePlayback() {
+    if (playing) carousel?.scrollTo(active);
+    setPlaying(!playing);
+  }
+
   function navigate(event) {
     if (event.key === "Escape" && expanded) { close(); return; }
     if (!carousel || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -131,19 +142,34 @@ export default function ProjectsSection({ projects }) {
   return (
     <section ref={section} id="projects" className="folio-section folio-width reveal"
       aria-roledescription="carousel" aria-labelledby="projects-heading" onKeyDown={navigate}
-      data-current={active} data-open={expanded}>
+      onFocus={e => setFocused(e.target.matches(":focus-visible") && !e.target.closest(".project-play"))}
+      onBlur={() => setFocused(false)}
+      data-current={active} data-open={expanded} data-playing={playing}>
       <div className="project-bar">
         <h2 id="projects-heading">Projects</h2>
         <div className="project-controls">
-          <span aria-live="polite" aria-atomic="true" className="project-count">
+          <span aria-live={enabled ? "off" : "polite"} aria-atomic="true" className="project-count">
             <span aria-hidden="true"><strong>{number(active + 1)}</strong> / {number(projects.length)}</span>
             <span className="sr-only">{`Project ${active + 1} of ${projects.length}: ${projects[active].title}`}</span>
           </span>
+          <button className="project-play" type="button" aria-controls="project-gallery"
+            aria-label={playing ? "Pause project carousel" : "Play project carousel"}
+            onClick={togglePlayback}>
+            <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              {playing ? <><rect x="4" y="3" width="4" height="14" rx="1" /><rect x="12" y="3" width="4" height="14" rx="1" /></>
+                : <path d="M5 3.7a1 1 0 0 1 1.5-.86l10.4 6.3a1 1 0 0 1 0 1.72l-10.4 6.3A1 1 0 0 1 5 16.3Z" />}
+            </svg>
+          </button>
           <Arrow onClick={() => carousel?.scrollPrev()} />
           <Arrow next onClick={() => carousel?.scrollNext()} />
         </div>
       </div>
-      <div className="project-viewport" id="project-gallery" ref={attach}>
+      <div className="project-viewport" id="project-gallery" ref={attach}
+        onPointerMove={e => {
+          // Scrolling a card underneath a resting mouse isn't a reading gesture.
+          if (e.pointerType === "mouse" && (e.movementX || e.movementY)) setReading(true);
+        }}
+        onPointerLeave={() => setReading(false)}>
         <div className="project-track">
           {projects.map((project, i) => {
             const open = expanded && i === active;

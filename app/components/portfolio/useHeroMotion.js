@@ -30,24 +30,60 @@ export default function useHeroMotion(theme) {
     let frame = 0, last = 0, elapsed = 0;
     let targetX = 0, targetY = 0, x = 0, y = 0;
     let height = 1, amplitude = 1;
-    const pointer = { x: 0, y: 0, radius: 1, strength: 0 };
-    let contact = null;
+    // Three successive low-pass filters store position and energy. The head
+    // follows the hand, the crest and trough take progressively longer.
+    const wake = new Float32Array(9);
+    const response = [14, 7, 4.5];
+    let input = null, contact = null;
+    let moving = false, impulse = 0;
 
-    function updatePointer(dt) {
-      if (!contact && pointer.strength < 0.002) { pointer.strength = 0; return; }
-      const rect = field.getBoundingClientRect();
-      const radius = Math.min(155, Math.max(84, rect.width * 0.115));
-      pointer.radius = radius;
-      const px = contact?.x - rect.left;
-      const py = contact?.y - rect.top;
-      const overWave = contact && py > 0 && py < rect.height && px >= 0 && px <= rect.width;
-      if (overWave) {
-        const follow = pointer.strength < 0.01 ? 1 : 1 - Math.exp(-dt * 18);
-        pointer.x += (px - pointer.x) * follow;
-        pointer.y += (py - pointer.y) * follow;
+    function updateWake(dt) {
+      // Sample the field only on new input. Scrolling under a stationary
+      // pointer leaves the fading wave attached to the water.
+      if (input) {
+        const rect = field.getBoundingClientRect();
+        const u = (input.x - rect.left) / rect.width;
+        const v = (input.y - rect.top) / rect.height;
+        input = null;
+        if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+          if (!contact && !moving) {
+            for (let i = 0; i < wake.length; i += 3) {
+              wake[i] = u;
+              wake[i + 1] = v;
+            }
+            impulse = 0.75;
+          }
+          contact = { x: u, y: v };
+          moving = true;
+        } else {
+          contact = null;
+        }
       }
-      pointer.strength += ((overWave ? 1 : 0) - pointer.strength) *
-        (1 - Math.exp(-dt * (overWave ? 10 : 5)));
+      if (!moving) return;
+      // Lag estimates speed without amplifying event timing noise.
+      let px = contact?.x ?? wake[0], py = contact?.y ?? wake[1];
+      const lag = Math.hypot(px - wake[0], (py - wake[1]) * 0.52);
+      let strength = contact ? Math.max(impulse, 1 - Math.exp(-32 * lag)) : 0;
+      impulse *= Math.exp(-dt * 6);
+      for (let i = 0; i < wake.length; i += 3) {
+        const follow = 1 - Math.exp(-dt * response[i / 3]);
+        wake[i] += (px - wake[i]) * follow;
+        wake[i + 1] += (py - wake[i + 1]) * follow;
+        wake[i + 2] += (strength - wake[i + 2]) * (i ? follow : 1 - Math.exp(-dt * 8));
+        px = wake[i];
+        py = wake[i + 1];
+        strength = wake[i + 2];
+      }
+      if (Math.max(wake[2], wake[5], wake[8], impulse) < 0.002) {
+        wake[2] = wake[5] = wake[8] = 0;
+        moving = false;
+      }
+    }
+
+    function clearWake() {
+      wake.fill(0);
+      input = contact = null;
+      moving = false;
     }
 
     function paint(dt) {
@@ -59,7 +95,7 @@ export default function useHeroMotion(theme) {
       const a = still ? 0 : amplitude;
       const rise = Math.sin(t * 0.82) * 4 - scroll * 46;
       const shift = Math.sin(t * 0.51) * 2 + x * 9;
-      if (contact || pointer.strength) updatePointer(dt);
+      if (input || moving) updateWake(dt);
 
       // Leave the actions in normal flow while the three text planes drift.
       words.forEach((word, i) => {
@@ -70,7 +106,7 @@ export default function useHeroMotion(theme) {
       });
       lede.style.translate = still ? "" : `${shift * a * 0.36}px ${(rise + 3 * y) * a * 0.42}px`;
       role.style.translate = still ? "" : `${shift * a * 0.62}px ${(rise + 4 * y) * a * 0.68}px`;
-      wave.draw(t, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light, pointer);
+      wave.draw(t, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light, wake);
       notifyMagnifier("hero");
     }
 
@@ -78,7 +114,7 @@ export default function useHeroMotion(theme) {
       if (!visible || document.hidden || still) return;
       frame = requestAnimationFrame(tick);
       const ms = now - last;
-      if (ms >= 1000 / 30 - 1) {
+      if (ms >= 1000 / (moving ? 60 : 30) - 1) {
         const dt = Math.min(ms, 90) / 1000;
         elapsed += dt;
         last = now;
@@ -101,17 +137,18 @@ export default function useHeroMotion(theme) {
         reset();
         return;
       }
-      contact = { x: event.clientX, y: event.clientY };
+      input = { x: event.clientX, y: event.clientY };
       if (event.pointerType === "touch") return;
       targetX = 2 * event.clientX / window.innerWidth - 1;
       targetY = 2 * event.clientY / window.innerHeight - 1;
     }
-    function reset() { targetX = targetY = 0; contact = null; }
+    function reset() { targetX = targetY = 0; input = contact = null; }
     function release(event) { if (event.pointerType !== "mouse") reset(); }
     function changeMotion(event) {
       still = event.matches || embedded;
       reset();
-      pointer.strength = x = y = 0;
+      x = y = 0;
+      clearWake();
       refresh();
     }
 
@@ -126,7 +163,7 @@ export default function useHeroMotion(theme) {
     // Section anchors leave the last strip of the hero behind the fixed header.
     const view = new IntersectionObserver(([entry]) => {
       visible = entry.intersectionRatio >= 0.15;
-      if (!visible) { reset(); pointer.strength = 0; }
+      if (!visible) { reset(); clearWake(); }
       refresh();
     }, { threshold: 0.15 });
     view.observe(section);
