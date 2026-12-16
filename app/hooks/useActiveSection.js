@@ -18,7 +18,7 @@ export default function useActiveSection(navItems) {
     let frameId = 0;
 
     const updateActiveSection = () => {
-      const marker = window.innerHeight * 0.36;
+      const marker = Math.min(240, Math.max(105, window.innerHeight * 0.3));
       const nearPageBottom =
         window.innerHeight + window.scrollY >=
         document.documentElement.scrollHeight - 6;
@@ -32,7 +32,11 @@ export default function useActiveSection(navItems) {
       });
 
       if (nearPageBottom) {
-        currentId = sections[sections.length - 1].id;
+        // Tall screens can show Projects and Contact at the same scroll offset.
+        const target = sections.find((section) => section.id === window.location.hash.slice(1));
+        currentId = target && target.getBoundingClientRect().top >= 0
+          ? target.id
+          : sections[sections.length - 1].id;
       }
 
       setActiveSectionId((prev) => (prev === currentId ? prev : currentId));
@@ -48,16 +52,21 @@ export default function useActiveSection(navItems) {
     };
 
     updateActiveSection();
+    const observer = new ResizeObserver(requestUpdate);
+    sections.forEach((section) => observer.observe(section));
     window.addEventListener("scroll", requestUpdate, { passive: true });
     window.addEventListener("resize", requestUpdate);
+    window.addEventListener("hashchange", requestUpdate);
 
     return () => {
+      observer.disconnect();
       if (frameId) {
         window.cancelAnimationFrame(frameId);
       }
 
       window.removeEventListener("scroll", requestUpdate);
       window.removeEventListener("resize", requestUpdate);
+      window.removeEventListener("hashchange", requestUpdate);
     };
   }, [navItems]);
 

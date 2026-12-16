@@ -28,14 +28,16 @@ export const skillGroups = [
 export const projects = [
   {
     title: "Personal Portfolio Website",
+    icon: "browser",
     period: "Apr 2022 – Present",
     description:
-      "Designed and built this responsive personal portfolio featuring dark/light theming, an AI-powered chat assistant, OAuth authentication, visitor analytics with a MySQL-backed admin panel, a sidebar contact form with email delivery, and an interactive floating toolkit with shareable page sketch annotations, magnifier, calculator, and virtual keyboard.",
+      "Designed and built this responsive personal portfolio featuring dark/light theming, an AI-powered chat assistant, OAuth authentication, visitor analytics with a MySQL-backed admin panel, a contact form with email delivery, and an interactive floating toolkit with shareable page sketch annotations, magnifier, calculator, and virtual keyboard.",
     tech: ["Next.js", "React", "CSS", "Google Gemini AI", "NextAuth", "MySQL", "Resend", "html2canvas"],
     link: "https://github.com/laurenceburce/personal-website"
   },
   {
     title: "Spring Social Media Blog API",
+    icon: "messages",
     period: "Oct 2024 – Dec 2024",
     description:
       "Developed a micro-blogging backend with authentication, registration flows, session management, and scalable data access patterns.",
@@ -44,6 +46,7 @@ export const projects = [
   },
   {
     title: "Financial Reports",
+    icon: "reports",
     period: "Sep 2022 – Mar 2024",
     association: "Oracle",
     description:
@@ -52,6 +55,7 @@ export const projects = [
   },
   {
     title: "Soil Quality Monitoring System using Low-Powered Wireless Sensor Network",
+    icon: "sensor",
     period: "May 2021 – Jan 2022",
     association: "Mapúa University",
     description:
@@ -63,11 +67,13 @@ export const projects = [
 ];
 
 export const navItems = [
-  { id: "about", href: "#about", label: "About", number: "01", icon: "user" },
-  { id: "work", href: "#work", label: "Work Experience", number: "02", icon: "briefcase" },
-  { id: "education", href: "#education", label: "Education", number: "03", icon: "cap" },
-  { id: "skills", href: "#skills", label: "Skills", number: "04", icon: "spark" },
-  { id: "projects", href: "#projects", label: "Projects", number: "05", icon: "briefcase" }
+  { id: "home", label: "Home" },
+  { id: "about", label: "About" },
+  { id: "work", label: "Experience" },
+  { id: "education", label: "Education" },
+  { id: "skills", label: "Skills" },
+  { id: "projects", label: "Projects" },
+  { id: "contact", label: "Contact" }
 ];
 
 export const timeline = [

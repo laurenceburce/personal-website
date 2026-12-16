@@ -23,7 +23,20 @@ const MENU_WIDTH_OFFSET = 172;
 const APPROX_MENU_WIDTH = 168;
 const TOOL_GAP = 16;
 const VIEWPORT_MARGIN = 8;
-const CIRCLE_SIZE = 52;
+const CIRCLE_SIZE = 45;
+
+// Stack on phones. When the chat panel opens, move beside its close button.
+function initialPosition() {
+  const chat = document.querySelector(".chat-fab");
+  const phone = window.innerWidth <= 560 || window.matchMedia("(max-width: 960px) and (pointer: coarse)").matches;
+  // Use the new viewport rather than the chat's previous screen coordinates.
+  const inset = phone ? 16 : 24;
+  const x = window.innerWidth - inset - CIRCLE_SIZE;
+  const y = window.innerHeight - inset - CIRCLE_SIZE;
+  return !chat || (phone && !chat.classList.contains("chat-fab--open"))
+    ? { x, y: y - CIRCLE_SIZE - 10 }
+    : { x: x - chat.offsetWidth - 10, y };
+}
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 const clampCircleToViewport = (pos) => ({
@@ -52,6 +65,8 @@ export default function FloatingToolbar() {
   const [sketchMinimized, setSketchMinimized] = useState(false);
   const [sharedSketchMode, setSharedSketchMode] = useState(false);
   const contact = useSidebarContactForm();
+  const movedByUser = useRef(false);
+  const launcher = useRef(null);
   const circlePosRef = useRef({ x: 0, y: 0 });
   const openToolsRef = useRef({});
   const lastPointerRef = useRef(null);
@@ -61,11 +76,7 @@ export default function FloatingToolbar() {
   useEffect(() => {
     if (window.self !== window.top) return;
 
-    const x = window.innerWidth - 76;
-    const y = window.innerWidth <= 740
-      ? window.innerHeight - 128
-      : Math.round(window.innerHeight * 0.62);
-    setCirclePos({ x, y });
+    setCirclePos(initialPosition());
 
     const hasSketchShare = new URLSearchParams(window.location.search).has("sketchShare");
     setSharedSketchMode(hasSketchShare);
@@ -89,7 +100,7 @@ export default function FloatingToolbar() {
 
     const fitToViewport = () => {
       setCirclePos((pos) => {
-        const nextPos = clampCircleToViewport(pos);
+        const nextPos = movedByUser.current ? clampCircleToViewport(pos) : initialPosition();
         circlePosRef.current = nextPos;
         return nextPos;
       });
@@ -105,15 +116,31 @@ export default function FloatingToolbar() {
       });
     };
 
+    const observer = new ResizeObserver(fitToViewport);
+    const chat = document.querySelector(".chat-fab");
+    if (chat) observer.observe(chat);
     window.addEventListener("resize", fitToViewport);
     window.addEventListener("orientationchange", fitToViewport);
     fitToViewport();
 
     return () => {
+      observer.disconnect();
       window.removeEventListener("resize", fitToViewport);
       window.removeEventListener("orientationchange", fitToViewport);
     };
   }, [mounted]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function dismiss(event) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        launcher.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [menuOpen]);
 
   useEffect(() => {
     const rememberPointer = (event) => {
@@ -151,6 +178,7 @@ export default function FloatingToolbar() {
       const dy = moveEvent.clientY - startY;
 
       if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+        movedByUser.current = true;
         moved = true;
       }
 
@@ -251,6 +279,7 @@ export default function FloatingToolbar() {
       ) : null}
 
       <div
+        ref={launcher}
         className={`ft-circle${menuOpen ? " open" : ""}`}
         style={{ left: circlePos.x, top: circlePos.y }}
         onPointerDown={startCircleDrag}
@@ -260,6 +289,7 @@ export default function FloatingToolbar() {
         aria-expanded={menuOpen}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
             setMenuOpen((open) => !open);
           }
         }}

@@ -1,7 +1,5 @@
 "use client";
 
-import usePortfolioAnalytics from "../../hooks/usePortfolioAnalytics";
-
 const formatCount = (value) => {
   const numberValue = Number(value);
 
@@ -51,10 +49,4 @@ export function SidebarAnalyticsPanel({ analytics, className = "" }) {
       )}
     </section>
   );
-}
-
-export default function SidebarAnalytics({ className = "" }) {
-  const analytics = usePortfolioAnalytics();
-
-  return <SidebarAnalyticsPanel analytics={analytics} className={className} />;
 }

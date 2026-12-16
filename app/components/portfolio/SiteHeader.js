@@ -1,91 +1,82 @@
-import { IconGitHub, IconLinkedIn, IconMail, IconPhone, SidebarIcon } from "./icons";
-import { SidebarAnalyticsPanel } from "./SidebarAnalytics";
+import { useEffect, useRef, useState } from "react";
+import { motion } from "framer-motion";
+import useScrollProgress from "../../hooks/useScrollProgress";
+import { SocialLinks } from "./ContactSection";
 import ThemeSwitch from "./ThemeSwitch";
 
-export default function SiteHeader({
-  navItems,
-  menuOpen,
-  theme,
-  activeSectionId,
-  analytics,
-  onThemeChange,
-  onMenuToggle,
-  onMenuClose
-}) {
-  const navClassName = ["site-nav", menuOpen ? "open" : ""].filter(Boolean).join(" ");
+export default function SiteHeader({ navItems, activeSectionId, theme, onThemeChange }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const header = useRef(null);
+  const toggle = useRef(null);
+  const progress = useScrollProgress();
+
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 16);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function dismiss(event) {
+      if (!header.current.contains(event.target)) setMenuOpen(false);
+    }
+    function close() {
+      setMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      window.removeEventListener("resize", close);
+    };
+  }, [menuOpen]);
 
   return (
-    <>
-      <header className="site-header">
-        <a href="#home" className="brand" aria-label="Home">
-          Laurence Alec Burce
+    <header
+      ref={header}
+      className="masthead"
+      data-solid={scrolled || menuOpen}
+      onKeyDown={(event) => {
+        if (menuOpen && event.key === "Escape") {
+          setMenuOpen(false);
+          toggle.current.focus();
+        }
+      }}
+    >
+      <div className="folio-width masthead-inner">
+        <a href="#home" className="monogram" aria-label="LAB – Laurence Alec Burce home" onClick={() => setMenuOpen(false)}>
+          LAB<span>.</span>
         </a>
-        <ThemeSwitch theme={theme} onChange={onThemeChange} className="mobile-theme-toggle" />
-        <button
-          className="menu-toggle"
-          aria-label="Open menu"
-          aria-expanded={menuOpen}
-          onClick={onMenuToggle}
-          type="button"
-        >
-          <span />
-          <span />
-          <span />
-        </button>
-        <nav className={navClassName} aria-label="Main navigation">
-          <div className="mobile-nav-profile" aria-hidden={!menuOpen}>
-            <p className="mobile-nav-kicker">Quick Navigation</p>
-            <a href="#home" className="mobile-nav-brand" aria-label="Home" onClick={onMenuClose}>
-              Laurence Alec Burce
-            </a>
-            <p className="mobile-nav-role">
-              Software Engineer
-              <svg width="3" height="3" viewBox="0 0 3 3" aria-hidden="true" style={{ display: "inline-block", verticalAlign: "middle", margin: "0 5px", flexShrink: 0 }}>
-                <circle cx="1.5" cy="1.5" r="1.5" fill="currentColor" />
-              </svg>
-              AI &amp; Automation Engineer
-            </p>
-            <a href="mailto:laurenceburce@gmail.com" className="mobile-nav-email" aria-label="Email Laurence">
-              <IconMail />
-              laurenceburce@gmail.com
-            </a>
-            <a href="tel:+16196350470" className="mobile-nav-email" aria-label="Call Laurence">
-              <IconPhone />
-              +1 619 635 0470
-            </a>
-            <div className="mobile-nav-social">
-              <a href="https://github.com/laurenceburce" target="_blank" rel="noreferrer" aria-label="GitHub Profile">
-                <IconGitHub />
-                GitHub
-              </a>
-              <a href="https://www.linkedin.com/in/laurence-burce" target="_blank" rel="noreferrer" aria-label="LinkedIn Profile">
-                <IconLinkedIn />
-                LinkedIn
-              </a>
-            </div>
-          </div>
-
-          <div className="mobile-nav-section-title">Sections</div>
-          {navItems.map((item) => (
-            <a
-              key={item.id}
-              href={item.href}
-              aria-label={item.label}
-              className={activeSectionId === item.id ? "active" : undefined}
-              aria-current={activeSectionId === item.id ? "location" : undefined}
-              onClick={onMenuClose}
-            >
-              <span className="mobile-nav-link-label">
-                <span className="nav-icon">
-                  <SidebarIcon type={item.icon} />
-                </span>
-                <span>{item.label}</span>
-              </span>
+        <div className="header-actions">
+          <SocialLinks />
+          <ThemeSwitch theme={theme} onChange={onThemeChange} />
+          <button
+            ref={toggle}
+            type="button"
+            aria-controls="portfolio-nav"
+            aria-expanded={menuOpen}
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            className="nav-toggle"
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            <span /><span />
+          </button>
+        </div>
+        <nav id="portfolio-nav" data-open={menuOpen} aria-label="Main navigation">
+          {navItems.map(({ id, label }) => (
+            <a key={id} href={`#${id}`} aria-current={id === activeSectionId ? "location" : undefined}
+              onClick={() => setMenuOpen(false)}>
+              {label}
             </a>
           ))}
-          <SidebarAnalyticsPanel analytics={analytics} className="mobile-nav-analytics" />
         </nav>
-      </header>
-    </>
+      </div>
+      <motion.div className="reading-progress" aria-hidden="true" style={{ scaleX: progress }} />
+    </header>
   );
 }

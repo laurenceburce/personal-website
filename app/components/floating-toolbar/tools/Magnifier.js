@@ -65,11 +65,11 @@ export default function Magnifier({ initialPointer = null }) {
 
   const syncIframeScroll = useCallback(() => {
     try {
-      iframeRef.current?.contentWindow?.scrollTo(window.scrollX, window.scrollY);
+      iframeRef.current?.contentWindow?.scrollTo({ left: window.scrollX, top: window.scrollY, behavior: "instant" });
     } catch {}
   }, []);
 
-  const syncIframeCarouselSelections = useCallback(() => {
+  const syncIframeSelections = useCallback(() => {
     try {
       const selectedProject = window.localStorage.getItem(MAGNIFIER_PROJECT_SELECTION_KEY);
       const selectedWork = window.localStorage.getItem(MAGNIFIER_WORK_SELECTION_KEY);
@@ -82,30 +82,6 @@ export default function Magnifier({ initialPointer = null }) {
         type: WORK_SELECTION_MESSAGE,
         selected: selectedWork
       }, window.location.origin);
-    } catch {}
-  }, []);
-
-  const syncIframeCarouselScroll = useCallback(() => {
-    try {
-      const iframeDoc = iframeRef.current?.contentDocument;
-      if (!iframeDoc) return;
-
-      // Carousels now use Embla which positions slides via CSS transform, not scrollLeft.
-      // Read the translateX value from the Embla container (.work-cards-row inside
-      // .embla-viewport) and apply it directly to the iframe's container.
-      const sourceViewports = [...document.querySelectorAll(".embla-viewport")];
-      const frameViewports  = [...iframeDoc.querySelectorAll(".embla-viewport")];
-
-      sourceViewports.forEach((viewport, i) => {
-        const sourceContainer = viewport.querySelector(".work-cards-row");
-        const frameContainer  = frameViewports[i]?.querySelector(".work-cards-row");
-        if (!sourceContainer || !frameContainer) return;
-
-        const transform = window.getComputedStyle(sourceContainer).transform;
-        frameContainer.style.transform = transform;
-        // Lock the iframe's Embla pointer-events so it doesn't fight the override.
-        frameContainer.style.willChange = "transform";
-      });
     } catch {}
   }, []);
 
@@ -137,6 +113,7 @@ export default function Magnifier({ initialPointer = null }) {
       const computed = window.getComputedStyle(node);
 
       clone.setAttribute("aria-hidden", "true");
+      clone.inert = true;
       clone.querySelectorAll("[id]").forEach((child) => child.removeAttribute("id"));
       clone.style.position = "absolute";
       clone.style.left = `${rect.left}px`;
@@ -252,21 +229,18 @@ export default function Magnifier({ initialPointer = null }) {
 
   const syncAfterIframeLayout = useCallback(() => {
     syncIframeScroll();
-    syncIframeCarouselScroll();
     requestRender();
 
     window.setTimeout(() => {
       syncIframeScroll();
-      syncIframeCarouselScroll();
       requestRender();
     }, 80);
 
     window.setTimeout(() => {
       syncIframeScroll();
-      syncIframeCarouselScroll();
       requestRender();
     }, 180);
-  }, [requestRender, syncIframeCarouselScroll, syncIframeScroll]);
+  }, [requestRender, syncIframeScroll]);
 
   const showLensAt = useCallback((clientX, clientY, pointerType = "mouse") => {
     pointerRef.current = { clientX, clientY, pointerType, visible: true };
@@ -370,12 +344,11 @@ export default function Magnifier({ initialPointer = null }) {
     };
     const onViewportChange = () => {
       syncIframeScroll();
-      syncIframeCarouselScroll();
       syncFloatingUiLayer(true);
       requestRender();
     };
     const onUiChange = () => {
-      syncIframeCarouselSelections();
+      syncIframeSelections();
       syncAfterIframeLayout();
       syncFloatingUiLayer(true);
     };
@@ -442,7 +415,7 @@ export default function Magnifier({ initialPointer = null }) {
         window.cancelAnimationFrame(renderFrameRef.current);
       }
     };
-  }, [portalReady, requestRender, showLensAt, syncAfterIframeLayout, syncFloatingUiLayer, syncIframeCarouselScroll, syncIframeCarouselSelections, syncIframeScroll]);
+  }, [portalReady, requestRender, showLensAt, syncAfterIframeLayout, syncFloatingUiLayer, syncIframeSelections, syncIframeScroll]);
 
   useEffect(() => {
     zoomRef.current = zoom;
@@ -460,7 +433,7 @@ export default function Magnifier({ initialPointer = null }) {
               src="/?magnifier=1"
               className="ft-mag-iframe"
               onLoad={() => {
-                syncIframeCarouselSelections();
+                syncIframeSelections();
                 syncAfterIframeLayout();
                 requestRender();
               }}

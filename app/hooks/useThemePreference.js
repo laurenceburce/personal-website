@@ -10,7 +10,10 @@ export default function useThemePreference() {
 
   useEffect(() => {
     const root = document.documentElement;
-    const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    let savedTheme;
+    try {
+      savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
+    } catch {}
     const initialTheme =
       savedTheme === "dark" || savedTheme === "light"
         ? savedTheme
@@ -26,7 +29,9 @@ export default function useThemePreference() {
 
     const root = document.documentElement;
     root.dataset.theme = theme;
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {}
   }, [theme, themeReady]);
 
   return { theme, setTheme };

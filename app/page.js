@@ -1,57 +1,42 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
+import "./portfolio.css";
+import ContactSection from "./components/portfolio/ContactSection";
 import FloatingToolbar from "./components/FloatingToolbar";
 import AboutSection from "./components/portfolio/AboutSection";
-import BackgroundEffects from "./components/portfolio/BackgroundEffects";
 import EducationSection from "./components/portfolio/EducationSection";
 import HeroSection from "./components/portfolio/HeroSection";
 import ProjectsSection from "./components/portfolio/ProjectsSection";
-import SidebarNavigation from "./components/portfolio/SidebarNavigation";
 import SiteHeader from "./components/portfolio/SiteHeader";
 import SkillsSection from "./components/portfolio/SkillsSection";
 import WorkSection from "./components/portfolio/WorkSection";
 import { navItems, projects, skillGroups, timeline } from "./data/portfolio";
 import useActiveSection from "./hooks/useActiveSection";
-import useBoundedSidebarOffset from "./hooks/useBoundedSidebarOffset";
 import usePortfolioAnalytics from "./hooks/usePortfolioAnalytics";
 import useRevealAnimations from "./hooks/useRevealAnimations";
 import useThemePreference from "./hooks/useThemePreference";
 import { trackAnalyticsEvent } from "./utils/analyticsClient";
 
 export default function Home() {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const contentLayoutRef = useRef(null);
-  const sidebarRef = useRef(null);
   const { theme, setTheme } = useThemePreference();
   const activeSectionId = useActiveSection(navItems);
-  const sidebarOffset = useBoundedSidebarOffset(contentLayoutRef, sidebarRef);
   const analytics = usePortfolioAnalytics();
 
   useRevealAnimations();
 
   useEffect(() => {
-    if (!menuOpen) return;
-
-    const closeOnScroll = () => setMenuOpen(false);
-
-    window.addEventListener("scroll", closeOnScroll, { passive: true });
-
-    return () => {
-      window.removeEventListener("scroll", closeOnScroll);
-    };
-  }, [menuOpen]);
-
-  useEffect(() => {
     const sectionIdMap = {
+      home: "Home",
       about: "About",
       work: "Work",
       education: "Education",
-      skills: "Skills"
+      skills: "Skills",
+      projects: "Projects",
+      contact: "Contact"
     };
 
     const getSection = (link) => {
-      if (link.closest("aside.sidebar-fixed, aside[aria-label='Section navigation']")) return "Sidebar";
       if (link.closest("header")) return "Header";
       for (const [id, name] of Object.entries(sectionIdMap)) {
         if (link.closest(`#${id}`)) return name;
@@ -68,30 +53,23 @@ export default function Home() {
       const text = link.textContent?.trim() || "";
       const raw = (ariaLabel || text).replace(/\s+/g, " ").trim();
       const href = link.getAttribute("href") || "";
-      const destination = href.startsWith("http") ? href : (link.href || href);
+      const directContact = /^(mailto|tel):/i.test(href);
+      const destination = directContact ? link.protocol : (link.href || href);
 
-      if (link.closest("#projects") && raw) {
-        if (/\s+Repository$/i.test(raw)) {
-          const title = raw.replace(/\s+Repository$/i, "").trim();
-          trackAnalyticsEvent(`${title}: GitHub`.slice(0, 50), destination.slice(0, 200));
-          return;
-        }
-        if (/\s+Research Paper$/i.test(raw)) {
-          const title = raw.replace(/\s+Research Paper$/i, "").trim();
-          trackAnalyticsEvent(`${title}: IEEE Paper`.slice(0, 50), destination.slice(0, 200));
-          return;
-        }
+      if (link.dataset.project) {
+        const type = link.href.includes("ieeexplore") ? "IEEE Paper" : "GitHub";
+        const title = link.dataset.project.slice(0, 48 - type.length).trimEnd();
+        trackAnalyticsEvent(`${title}: ${type}`, destination.slice(0, 200));
+        return;
       }
 
       let label = raw;
       if (/^(GitHub|LinkedIn)\s+Profile$/i.test(raw)) label = raw.replace(/\s+Profile$/i, "");
-      else if (/^Email\s+\w+/i.test(raw)) label = "Email";
-      else if (/^Call\s+\w+/i.test(raw)) label = "Phone";
-      else if (/^Open\s+menu$/i.test(raw)) return;
+      else if (href.startsWith("mailto:")) label = "Email";
+      else if (href.startsWith("tel:")) label = "Phone";
       if (!label) return;
 
       const section = getSection(link);
-      if (section === "Sidebar" && !/^(GitHub|LinkedIn)$/i.test(label)) return;
       trackAnalyticsEvent(`${section}: ${label}`.slice(0, 50), destination.slice(0, 200));
     };
 
@@ -99,48 +77,25 @@ export default function Home() {
     return () => document.removeEventListener("click", handleLinkClick, true);
   }, []);
 
-  const handleThemeSwitchChange = (event) => {
-    setTheme(event.target.checked ? "dark" : "light");
-  };
-
   return (
-    <>
-      <FloatingToolbar />
-      <BackgroundEffects />
-
+    <div className="portfolio">
+      <a className="skip-link" href="#home">Skip to content</a>
       <SiteHeader
         navItems={navItems}
-        menuOpen={menuOpen}
-        theme={theme}
         activeSectionId={activeSectionId}
-        analytics={analytics}
-        onThemeChange={handleThemeSwitchChange}
-        onMenuToggle={() => setMenuOpen((open) => !open)}
-        onMenuClose={() => setMenuOpen(false)}
+        theme={theme}
+        onThemeChange={() => setTheme(theme === "dark" ? "light" : "dark")}
       />
-
-      <main id="home" className="main-shell">
-        <div className="content-layout" ref={contentLayoutRef}>
-          <SidebarNavigation
-            ref={sidebarRef}
-            navItems={navItems}
-            activeSectionId={activeSectionId}
-            sidebarOffset={sidebarOffset}
-            theme={theme}
-            onThemeChange={handleThemeSwitchChange}
-            analytics={analytics}
-          />
-
-          <div className="main-sections">
-            <HeroSection />
-            <AboutSection />
-            <WorkSection timeline={timeline} />
-            <EducationSection />
-            <SkillsSection skillGroups={skillGroups} />
-            <ProjectsSection projects={projects} />
-          </div>
-        </div>
+      <main>
+        <HeroSection />
+        <AboutSection />
+        <WorkSection timeline={timeline} />
+        <EducationSection />
+        <SkillsSection skillGroups={skillGroups} />
+        <ProjectsSection projects={projects} />
       </main>
-    </>
+      <ContactSection analytics={analytics} />
+      <FloatingToolbar />
+    </div>
   );
 }
