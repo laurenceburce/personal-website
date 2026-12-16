@@ -1,13 +1,13 @@
 /* Public portfolio only. The widgets and private routes keep their shared styles. */
 .portfolio {
-  --canvas: #0b0c18;
-  --panel: #131525;
-  --text: #f8f8ff;
-  --soft: #bcbfd5;
+  --canvas: #061320;
+  --panel: #0d2232;
+  --text: #f7fbff;
+  --soft: #b8ccda;
   --rule: #ffffff22;
-  --brand: #c0afff;
-  --on-brand: #17122b;
-  --glow: #5342c33b;
+  --brand: #54e6e3;
+  --on-brand: #05202a;
+  --glow: #14678330;
   --header-height: 5.5rem;
   --gutter: clamp(1.5rem, 8vw, 10rem);
   color: var(--text);
@@ -15,14 +15,14 @@
   transition: background-color .35s, color .35s;
 }
 [data-theme="light"] .portfolio {
-  --canvas: #f6f7fc;
+  --canvas: #f4fafc;
   --panel: #fff;
-  --text: #121934;
-  --soft: #454f70;
+  --text: #092337;
+  --soft: #38566a;
   --rule: #1c254525;
-  --brand: #553ab0;
+  --brand: #006d77;
   --on-brand: #fff;
-  --glow: #869cf42e;
+  --glow: #63d7dd27;
 }
 html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 .portfolio :is(a, button) { -webkit-tap-highlight-color: transparent; }
@@ -147,13 +147,25 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 .wireframe {
   position: absolute;
   z-index: -1;
-  width: min(44vw, 73svh, 44rem);
-  height: auto;
-  aspect-ratio: 1;
-  left: min(75%, 50% + 23rem);
-  top: 51%;
-  translate: -50% -50%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
+  mask-image: linear-gradient(black 90%, transparent);
+}
+.vista::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 52% 42% at 20% 60%,
+    var(--canvas) 12%,
+    color-mix(in srgb, var(--canvas) 88%, transparent) 49%,
+    transparent 85%
+  );
+  mask-image: linear-gradient(90deg, #0006, black var(--gutter));
 }
 .role, .location { display: flex; align-items: center; }
 .role {
@@ -205,7 +217,7 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 .folio-button.primary {
   color: var(--on-brand);
   background: var(--brand);
-  box-shadow: 0 8px 28px #7750df26;
+  box-shadow: 0 8px 28px #0abed426;
 }
 .folio-button.secondary {
   border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
@@ -213,7 +225,7 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 }
 .folio-button svg { width: 19px; height: 19px; transition: transform .35s var(--ease-expo); }
 .folio-button:hover { transform: translateY(-3px); }
-.primary:hover { box-shadow: 0 10px 32px #865ff255; }
+.primary:hover { box-shadow: 0 10px 32px #0abed451; }
 .primary:hover svg { transform: translateX(4px); }
 .secondary:hover { background: var(--panel); }
 .folio-button:active { transform: translateY(0); }
@@ -283,17 +295,16 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
   .vista {
     align-items: start;
     min-height: max(100svh, 47rem);
-    padding: calc(var(--header-height) + clamp(2rem, 6svh, 5rem)) 0 4.25rem;
-    grid-template-rows: auto 1fr;
+    padding: calc(var(--header-height) + clamp(2rem, 6svh, 5rem)) 0 0;
+    grid-template-rows: auto minmax(19rem, 1fr);
     background: radial-gradient(ellipse 76% 27% at 50% 75%, var(--glow), transparent);
   }
   .wireframe {
-    position: static;
     grid-row: 2;
-    place-self: center;
-    width: min(73vw, 19rem);
-    translate: 3% 0;
+    inset: auto 0 0;
+    height: 128%;
   }
+  .vista::after { content: none; }
   .role { font-size: .75rem; gap: .7rem; }
   .role::before { width: 1.9rem; }
   .intro h1 { margin-top: 1rem; font-size: clamp(3.2rem, 15.5vw, 5.6rem); }
@@ -529,7 +540,7 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 /* Public widget launchers */
 .portfolio .ft-circle, html body:has(.portfolio) .chat-fab {
   height: 45px;
-  background: #191a31ed;
+  background: #102739ed;
   color: #f7f7ff;
   border: 1px solid #ffffff38;
   box-shadow: 0 6px 20px #090a1c20;
@@ -543,7 +554,7 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
   border-color: #1c25452e;
 }
 .portfolio .ft-circle:focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
-.portfolio .ft-circle:hover, html body:has(.portfolio) .chat-fab:hover { border-color: #a08bf4; }
+.portfolio .ft-circle:hover, html body:has(.portfolio) .chat-fab:hover { border-color: #35c7cb; }
 body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
 @media (max-width: 960px) and (pointer: coarse) {
   body:has(.portfolio) .chat-widget { right: 1rem; bottom: 1rem; }
@@ -551,6 +562,7 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
 @media (max-height: 520px) and (min-width: 741px) {
   .portfolio { --header-height: 3.6rem; }
   .vista { min-height: 29rem; padding-block: 5rem 3rem; }
+  .vista::after { background: radial-gradient(ellipse 45% 75% at 16% 62%, var(--canvas) 43%, transparent); }
   .intro h1 { margin-top: .6rem; font-size: 3.35rem; }
   .lede { margin-top: .9rem; font-size: .97rem; }
   .hero-actions, .location { margin-top: 1.1rem; }
@@ -563,8 +575,8 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
 }
-@keyframes unfold {
-  from { opacity: 0; transform: scale(.94) rotate(-7deg); }
+@keyframes terrain-rise {
+  from { opacity: 0; transform: translateY(18px); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -573,7 +585,7 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
   .lede { animation-delay: .14s; }
   .hero-actions { animation-delay: .21s; }
   .location { animation-delay: .28s; }
-  .wireframe { animation: unfold 1.25s var(--ease-expo) backwards; }
+  .wireframe { animation: terrain-rise 1.25s var(--ease-expo) backwards; }
   .folio-theme svg { animation: enter .32s var(--ease-expo); }
   .portfolio .reveal { transition: transform .65s var(--ease-expo), opacity .42s; }
   .portfolio .pending:not(:focus-within, :target) { opacity: 0; transform: translateY(18px); transition: none; }

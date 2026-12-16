@@ -52,7 +52,7 @@ export default function BackgroundEffects({ theme }) {
       ctx.clearRect(0, 0, width, height);
       for (const p of particles) advance(p, dt);
 
-      ctx.strokeStyle = light ? "#5c60ad" : "#8899ff";
+      ctx.strokeStyle = light ? "#38818e" : "#5dcfdf";
       ctx.lineWidth = 0.85;
       for (let i = 0; i < particles.length; i++) {
         const a = particles[i];
@@ -73,7 +73,7 @@ export default function BackgroundEffects({ theme }) {
 
       for (const p of particles) {
         const r = 0.65 + 1.4 * p.depth + p.proximity;
-        ctx.fillStyle = light ? "#5255b8" : "#aabaff";
+        ctx.fillStyle = light ? "#187887" : "#82e8ef";
         if (p.depth > 0.7 || p.proximity) {
           ctx.globalAlpha = 0.07 + p.proximity * 0.1;
           ctx.beginPath();
