@@ -7,7 +7,8 @@
   --rule: #ffffff22;
   --brand: #54e6e3;
   --on-brand: #05202a;
-  --glow: #14678330;
+  --glow: 0 105 162;
+  --sky: 1 6 12;
   --header-height: 5.5rem;
   --gutter: clamp(1.5rem, 8vw, 10rem);
   color: var(--text);
@@ -22,7 +23,8 @@
   --rule: #1c254525;
   --brand: #006d77;
   --on-brand: #fff;
-  --glow: #63d7dd27;
+  --glow: 66 214 234;
+  --sky: 251 253 255;
 }
 html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 .portfolio :is(a, button) { -webkit-tap-highlight-color: transparent; }
@@ -66,7 +68,7 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
   font-weight: 800;
   letter-spacing: -.06em;
 }
-.monogram span, .intro h1 span, .reach-out h2 span { color: var(--brand); }
+.monogram span, .intro h1 b, .reach-out h2 span { color: var(--brand); }
 #portfolio-nav, .header-actions, .socials { display: flex; align-items: center; }
 #portfolio-nav { gap: clamp(1rem, 2.25vw, 2.5rem); }
 #portfolio-nav a {
@@ -138,69 +140,73 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
   position: relative;
   isolation: isolate;
   display: grid;
-  align-items: center;
-  min-height: clamp(44rem, 100svh, 70rem);
-  padding-block: calc(var(--header-height) + 3rem) 7rem;
+  grid-template-rows: auto minmax(17rem, 1fr);
+  min-height: clamp(44rem, 100svh, 72rem);
+  padding-top: clamp(8.25rem, 17svh, 13.5rem);
   overflow: hidden;
-  background: radial-gradient(ellipse 42% 54% at 74% 51%, var(--glow), transparent);
+  text-align: center;
+  background:
+    radial-gradient(ellipse 72% 28% at 50% 68%, rgb(var(--glow) / .18), rgb(var(--glow) / 0)),
+    linear-gradient(rgb(var(--sky) / .64) 72%, rgb(var(--sky) / 0));
 }
-.wireframe {
+.vista.system-type { font-family: system-ui, sans-serif; }
+.vista .folio-width { width: min(92%, 90rem); }
+.wave-field {
   position: absolute;
   z-index: -1;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  grid-row: 2;
+  inset: auto 0 0;
+  height: 136%;
   pointer-events: none;
-  mask-image: linear-gradient(black 90%, transparent);
+  mask-image: linear-gradient(black 83%, transparent);
 }
+.wave-field canvas { width: 100%; height: 100%; display: block; }
 .vista::after {
   content: "";
   position: absolute;
-  inset: 0;
+  grid-row: 2;
+  inset: -30% 0 auto;
+  height: 50%;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(
-    ellipse 52% 42% at 20% 60%,
-    var(--canvas) 12%,
-    color-mix(in srgb, var(--canvas) 88%, transparent) 49%,
-    transparent 85%
-  );
-  mask-image: linear-gradient(90deg, #0006, black var(--gutter));
+  background: radial-gradient(ellipse 29% 50% at center, rgb(var(--sky)) 12%, rgb(var(--sky) / 0));
 }
-.role, .location { display: flex; align-items: center; }
+.role, .location, .hero-actions { display: flex; align-items: center; justify-content: center; }
 .role {
   gap: .9rem;
   font: 600 .875rem/1.4 Consolas, ui-monospace, monospace;
-  letter-spacing: .16em;
+  letter-spacing: .18em;
   color: var(--brand);
   text-transform: uppercase;
 }
-.role::before {
+.role::before, .role::after {
   content: "";
-  height: 2px;
+  height: 1px;
   width: 2.5rem;
   background: currentColor;
 }
 .intro h1 {
-  margin: 1.45rem 0 0 -.055em;
-  font-size: clamp(4rem, min(7.45vw, 12.5svh), 7.75rem);
+  margin-top: clamp(1rem, 2.8svh, 2rem);
+  font-size: clamp(3.7rem, min(8.5vw, 13.2svh), 8.3rem);
   line-height: 1;
   font-weight: 800;
-  letter-spacing: -.038em;
-  word-spacing: .025em;
+  letter-spacing: -.039em;
+  word-spacing: .08em;
 }
+.name-tail { white-space: nowrap; }
+.name-part { display: inline-block; }
+.name-part b { font-weight: inherit; }
 .lede {
   color: color-mix(in srgb, var(--text) 85%, transparent);
-  margin-top: 1.6rem;
-  max-width: 25em;
+  margin: clamp(1rem, 2.35svh, 1.75rem) auto 0;
+  max-width: 32em;
   font-size: clamp(1.05rem, 1.4vw, 1.27rem);
-  line-height: 1.65;
-  text-wrap: pretty;
+  line-height: 1.55;
+  text-wrap: balance;
 }
 .hero-actions {
-  display: flex;
   gap: .9rem;
-  margin-top: 2rem;
+  margin-top: clamp(1.35rem, 3.2svh, 2rem);
 }
 .folio-button {
   display: inline-flex;
@@ -231,7 +237,7 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 .folio-button:active { transform: translateY(0); }
 .location {
   gap: .45rem;
-  margin-top: 1.65rem;
+  margin-top: 1.25rem;
   font-size: .91rem;
   font-weight: 600;
   color: var(--soft);
@@ -254,7 +260,6 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 .explore:hover { transform: translateY(3px); }
 @media (max-width: 1100px) {
   .portfolio { --gutter: 5vw; }
-  .lede { max-width: min(24em, 47vw); }
 }
 @media (max-width: 930px) {
   .portfolio { --header-height: 4.65rem; }
@@ -293,21 +298,16 @@ html .portfolio :is(h1,h2,h3) { color: var(--text); font-family: inherit; }
 @media (max-width: 740px) {
   .portfolio { --gutter: 6vw; }
   .vista {
-    align-items: start;
-    min-height: max(100svh, 47rem);
-    padding: calc(var(--header-height) + clamp(2rem, 6svh, 5rem)) 0 0;
-    grid-template-rows: auto minmax(19rem, 1fr);
-    background: radial-gradient(ellipse 76% 27% at 50% 75%, var(--glow), transparent);
+    min-height: max(100svh, 43rem);
+    padding-top: calc(var(--header-height) + clamp(2.1rem, 5svh, 5rem));
+    grid-template-rows: auto minmax(14rem, 1fr);
   }
-  .wireframe {
-    grid-row: 2;
-    inset: auto 0 0;
-    height: 128%;
-  }
-  .vista::after { content: none; }
+  .vista .folio-width { width: 88%; }
+  .wave-field { height: 124%; }
+  .vista::after { background: radial-gradient(ellipse 55% 42% at center, rgb(var(--sky)) 19%, rgb(var(--sky) / 0)); }
   .role { font-size: .75rem; gap: .7rem; }
-  .role::before { width: 1.9rem; }
-  .intro h1 { margin-top: 1rem; font-size: clamp(3.2rem, 15.5vw, 5.6rem); }
+  .role::before, .role::after { width: 1.9rem; }
+  .intro h1 { margin: 1rem auto 0; max-width: 7em; font-size: clamp(3.1rem, 15.5vw, 5.6rem); }
   .lede { margin-top: 1.2rem; font-size: 1rem; max-width: 26rem; line-height: 1.6; }
   .hero-actions { margin-top: 1.55rem; gap: .65rem; }
   .folio-button { min-height: 3rem; padding: 0 1.15rem; font-size: .875rem; gap: .56rem; }
@@ -559,15 +559,22 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
 @media (max-width: 960px) and (pointer: coarse) {
   body:has(.portfolio) .chat-widget { right: 1rem; bottom: 1rem; }
 }
-@media (max-height: 520px) and (min-width: 741px) {
+@media (max-height: 520px) {
   .portfolio { --header-height: 3.6rem; }
-  .vista { min-height: 29rem; padding-block: 5rem 3rem; }
-  .vista::after { background: radial-gradient(ellipse 45% 75% at 16% 62%, var(--canvas) 43%, transparent); }
-  .intro h1 { margin-top: .6rem; font-size: 3.35rem; }
-  .lede { margin-top: .9rem; font-size: .97rem; }
-  .hero-actions, .location { margin-top: 1.1rem; }
+  .vista { min-height: 32rem; grid-template-rows: auto minmax(11rem, 1fr); padding-top: 5rem; }
+  .intro h1 { margin-top: .6rem; font-size: min(15vw, 3.35rem); }
+  .lede { margin-top: .65rem; font-size: .97rem; line-height: 1.4; }
+  .hero-actions, .location { margin-top: .9rem; }
   .folio-button { min-height: 2.8rem; }
   .explore { bottom: .75rem; }
+}
+@media (max-height: 520px) and (min-width: 460px) {
+  .intro h1 { max-width: none; font-size: min(8.2vw, 3.35rem); }
+}
+@media (max-height: 355px) {
+  .vista { padding-top: 4rem; }
+  .intro h1 { margin-top: .35rem; }
+  .hero-actions, .location, .lede { margin-top: .5rem; }
 }
 
 /* Motion stays optional. Interaction and content work without it. */
@@ -575,17 +582,21 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
 }
-@keyframes terrain-rise {
-  from { opacity: 0; transform: translateY(18px); }
+@keyframes wave-rise {
+  from { opacity: 0; transform: translateY(18px) scale(1.035); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes name-arrival {
+  from { opacity: 0; transform: translateY(22px) scale(.95); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .intro > * { animation: enter .72s var(--ease-expo) backwards; }
-  .intro h1 { animation-delay: .07s; }
+  .intro h1 { animation: name-arrival 1s .07s var(--ease-expo) backwards; }
   .lede { animation-delay: .14s; }
   .hero-actions { animation-delay: .21s; }
   .location { animation-delay: .28s; }
-  .wireframe { animation: terrain-rise 1.25s var(--ease-expo) backwards; }
+  .wave-field { animation: wave-rise 1.25s var(--ease-expo) backwards; }
   .folio-theme svg { animation: enter .32s var(--ease-expo); }
   .portfolio .reveal { transition: transform .65s var(--ease-expo), opacity .42s; }
   .portfolio .pending:not(:focus-within, :target) { opacity: 0; transform: translateY(18px); transition: none; }

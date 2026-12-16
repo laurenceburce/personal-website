@@ -1,14 +1,39 @@
+import { useEffect } from "react";
 import { IconMail } from "./icons";
-import Wireframe from "./Wireframe";
+import useHeroMotion from "./useHeroMotion";
 
 export default function HeroSection({ theme }) {
+  const hero = useHeroMotion(theme);
+
+  useEffect(() => {
+    // Some WebKit builds render every Manrope weight at its thinnest setting.
+    // Test the loaded face so the heading stays bold on those devices.
+    document.fonts.ready.then(() => {
+      if (!hero.current) return;
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return;
+      const family = getComputedStyle(hero.current).fontFamily;
+      const width = weight => {
+        ctx.font = `${weight} 72px ${family}`;
+        return ctx.measureText("Laurence").width;
+      };
+      if (width(400) === width(800)) hero.current.classList.add("system-type");
+    });
+  }, [hero]);
+
   return (
-    <section id="home" className="vista" aria-labelledby="portfolio-name" tabIndex={-1}>
-      <Wireframe theme={theme} />
+    <section ref={hero} id="home" className="vista" aria-labelledby="portfolio-name" tabIndex={-1}>
+      <div className="wave-field" aria-hidden="true" />
       <div className="folio-width">
         <div className="intro">
           <p className="role">Software Engineer</p>
-          <h1 id="portfolio-name">Laurence<br /> Alec Burce<span>.</span></h1>
+          <h1 id="portfolio-name">
+            <span className="name-part">Laurence</span>{" "}
+            <span className="name-tail">
+              <span className="name-part">Alec</span>{" "}
+              <span className="name-part">Burce<b>.</b></span>
+            </span>
+          </h1>
           <p className="lede">
             I build enterprise applications, backend services, and AI tools that simplify everyday work.
           </p>
