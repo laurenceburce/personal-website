@@ -1,59 +1,187 @@
-import EntryList from "./EntryList";
-import PortfolioSection from "./PortfolioSection";
+import useEmblaCarousel from "embla-carousel-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Skills } from "./SkillsSection";
 import { IconGitHub } from "./icons";
+import { isMagnifierView } from "./magnifierSync";
+import ProjectArt from "./ProjectArt";
 
-const icons = {
-  browser: <path d="M3 5h18v14H3zM3 9h18M6 7h.1M9 7h.1M10 12l-2 2 2 2m4-4 2 2-2 2" />,
-  messages: <path d="M3 4h14v11H8l-5 4zM7 8h6m-6 3h3m11-3v13l-4-3h-6" />,
-  reports: <path d="M3 4v16h18M7 16v-5m5 5V5m5 11V8" />,
-  sensor: <path d="M12 21v-8m0 4c0-5 3-7 8-7 0 5-3 7-8 7Zm0 2c0-4-3-6-8-6 0 4 3 6 8 6ZM9 9a4 4 0 0 1 6 0M6 6a8 8 0 0 1 12 0" />
-};
+const number = value => String(value).padStart(2, "0");
 
-function projectSummary(project) {
+function ProjectDetails({ project, index, expanded, close }) {
   return (
-    <>
-      <span className="project-mark">
-        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor"
-          strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          {icons[project.icon]}
+    <div id={`project-details-${index}`} hidden={!expanded} inert={!expanded}
+      role="region" aria-labelledby={`project-title-${index}`} className="project-panel" tabIndex={-1}>
+      <button type="button" onClick={close} aria-label="Close project details" className="project-close">
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <path d="M4 4l12 12M4 16 16 4" />
         </svg>
-      </span>
-      <span className="entry-heading">
-        {project.title}
-        <span className="entry-subtitle">{[project.association, project.period].filter(Boolean).join(" · ")}</span>
-      </span>
-    </>
+      </button>
+      <div>
+        <span className="project-meta">{[project.association, project.period].filter(Boolean).join(" · ")}</span>
+        <h3 id={`project-title-${index}`}>{project.title}</h3>
+      </div>
+      <div>
+        <p>{project.description}</p>
+        <Skills items={project.tech} />
+        {(project.link || project.paper) && (
+          <div className="project-links">
+            {project.link && (
+              <a href={project.link} target="_blank" rel="noreferrer" data-project={project.title}>
+                <IconGitHub />View repository <span aria-hidden="true">↗</span>
+              </a>
+            )}
+            {project.paper && (
+              <a href={project.paper} target="_blank" rel="noreferrer" data-project={project.title}>
+                IEEE research paper <span aria-hidden="true">↗</span>
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
-function projectDetails(project) {
+function Arrow({ next, onClick }) {
   return (
-    <>
-      <p>{project.description}</p>
-      <Skills items={project.tech} />
-      {(project.link || project.paper) && (
-        <div className="project-links">
-          {project.link && (
-            <a href={project.link} target="_blank" rel="noreferrer" data-project={project.title}>
-              <IconGitHub />View repository <span aria-hidden="true">↗</span>
-            </a>
-          )}
-          {project.paper && (
-            <a href={project.paper} target="_blank" rel="noreferrer" data-project={project.title}>
-              IEEE research paper <span aria-hidden="true">↗</span>
-            </a>
-          )}
-        </div>
-      )}
-    </>
+    <button type="button" aria-label={next ? "Next project" : "Previous project"}
+      aria-controls="project-gallery" onClick={onClick}>
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={next ? "M4 12h16m-7-7 7 7-7 7" : "M20 12H4m7-7-7 7 7 7"} />
+      </svg>
+    </button>
   );
 }
 
 export default function ProjectsSection({ projects }) {
+  const section = useRef(null);
+  const [active, setActive] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [viewport, carousel] = useEmblaCarousel({
+    align: "start", loop: true, watchFocus: false,
+    breakpoints: { "(prefers-reduced-motion: reduce)": { duration: 0 } }
+  });
+  const attach = useCallback(node => {
+    if (!isMagnifierView()) viewport(node);
+  }, [viewport]);
+
+  useEffect(() => {
+    if (!carousel) return;
+    const select = () => setActive(carousel.selectedScrollSnap());
+    carousel.on("select", select).on("reInit", select);
+    return () => { carousel.off("select", select).off("reInit", select); };
+  }, [carousel]);
+
+  useEffect(() => {
+    if (!isMagnifierView()) return;
+    // Follow the actual track and looped slides, even partway through a drag.
+    const source = window.parent.document.querySelector("#projects");
+    const targets = section.current.querySelectorAll(".project-track, .project-slide");
+    const originals = source.querySelectorAll(".project-track, .project-slide");
+    function mirror() {
+      originals.forEach((el, i) => { targets[i].style.transform = el.style.transform; });
+      setActive(Number(source.dataset.current));
+      setExpanded(source.dataset.open === "true");
+    }
+    const observer = new MutationObserver(mirror);
+    observer.observe(source, { attributes: true, subtree: true, attributeFilter: ["style", "data-current", "data-open"] });
+    mirror();
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isMagnifierView()) window.dispatchEvent(new Event("portfolio:project-selection-changed"));
+  }, [active, expanded]);
+
+  function choose(index, keyboard) {
+    const opening = !expanded || active !== index;
+    carousel?.scrollTo(index);
+    setActive(index);
+    setExpanded(opening);
+    if (!opening) return;
+    requestAnimationFrame(() => {
+      const panel = document.getElementById(`project-details-${index}`);
+      if (!panel) return;
+      if (keyboard) panel.focus({ preventScroll: true });
+      if (panel.getBoundingClientRect().bottom > window.innerHeight) {
+        panel.scrollIntoView({ block: "nearest" });
+      }
+    });
+  }
+
+  function close() {
+    setExpanded(false);
+    section.current.querySelectorAll(".project-toggle")[active].focus();
+  }
+
+  function navigate(event) {
+    if (event.key === "Escape" && expanded) { close(); return; }
+    if (!carousel || event.altKey || event.metaKey || event.ctrlKey) return;
+    const card = event.target.closest(".project-toggle");
+    const start = card ? Number(card.dataset.index) : active;
+    const keys = { ArrowLeft: start - 1, ArrowRight: start + 1, Home: 0, End: projects.length - 1 };
+    if (!(event.key in keys) || event.target.closest(".project-panel")) return;
+    event.preventDefault();
+    const next = (keys[event.key] + projects.length) % projects.length;
+    carousel.scrollTo(next);
+    if (card) section.current.querySelectorAll(".project-toggle")[next].focus({ preventScroll: true });
+  }
+
   return (
-    <PortfolioSection id="projects" title="Projects">
-      <EntryList kind="project" entries={projects} summary={projectSummary} details={projectDetails} />
-    </PortfolioSection>
+    <section ref={section} id="projects" className="folio-section folio-width reveal"
+      aria-roledescription="carousel" aria-labelledby="projects-heading" onKeyDown={navigate}
+      data-current={active} data-open={expanded}>
+      <div className="project-bar">
+        <h2 id="projects-heading">Projects</h2>
+        <div className="project-controls">
+          <span aria-live="polite" aria-atomic="true" className="project-count">
+            <span aria-hidden="true"><strong>{number(active + 1)}</strong> / {number(projects.length)}</span>
+            <span className="sr-only">{`Project ${active + 1} of ${projects.length}: ${projects[active].title}`}</span>
+          </span>
+          <Arrow onClick={() => carousel?.scrollPrev()} />
+          <Arrow next onClick={() => carousel?.scrollNext()} />
+        </div>
+      </div>
+      <div className="project-viewport" id="project-gallery" ref={attach}>
+        <div className="project-track">
+          {projects.map((project, i) => {
+            const open = expanded && i === active;
+            return (
+              <div key={project.title} className="project-slide" role="group" aria-roledescription="slide"
+                aria-label={`${i + 1} of ${projects.length}`}>
+                <article className="project-card">
+                  <ProjectArt icon={project.icon} />
+                  <div className="project-copy">
+                    <span className="project-meta">{[project.association, project.period].filter(Boolean).join(" · ")}</span>
+                    <h3>
+                      <button className="project-toggle" data-index={i} type="button"
+                        aria-expanded={open} aria-controls={`project-details-${i}`}
+                        onFocus={e => {
+                          if (e.target.matches(":focus-visible")) carousel?.scrollTo(i);
+                        }}
+                        onClick={e => choose(i, e.detail === 0)}>
+                        {project.shortTitle || project.title}
+                      </button>
+                    </h3>
+                    <p>{project.summary}</p>
+                    <div className="project-stack">{project.tech.slice(0, 3).join("  ·  ")}</div>
+                    <div aria-hidden="true" className="project-more">
+                      {open ? "Close details" : "View details"}<span className="expand-icon" />
+                    </div>
+                  </div>
+                </article>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="section-content">
+        {projects.map((project, i) => (
+          <ProjectDetails key={project.title} project={project} index={i}
+            expanded={expanded && i === active} close={close} />
+        ))}
+      </div>
+    </section>
   );
 }

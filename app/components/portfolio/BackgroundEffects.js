@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isMagnifierView, notifyMagnifier } from "./magnifierSync";
 
 const TAU = 2 * Math.PI;
 const FRAME_MS = 1000 / 30;
@@ -8,6 +9,7 @@ export default function BackgroundEffects({ theme }) {
   const field = useRef([]);
 
   useEffect(() => {
+    if (isMagnifierView()) return;
     const canvas = ref.current;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -85,6 +87,7 @@ export default function BackgroundEffects({ theme }) {
         ctx.arc(p.x, p.y, r, 0, TAU);
         ctx.fill();
       }
+      notifyMagnifier("background");
     }
 
     function animate(now) {

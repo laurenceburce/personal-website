@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { MAGNIFIER_READY, subscribeMagnifier, syncMagnifierScene } from "../../portfolio/magnifierSync";
 
 const LENS_SIZE = 192;
 const LENS_MARGIN = 8;
@@ -11,9 +12,7 @@ const ZOOM_PRESETS = [0.25, 0.5, 1.5, 2, 3];
 const SKETCH_CHANGED_EVENT = "floating-toolbar:sketch-changed";
 const FLOATING_UI_SELECTOR = ".ft-window,.ft-menu,.ft-circle";
 const UI_SYNC_INTERVAL_MS = 100;
-const MAGNIFIER_PROJECT_SELECTION_KEY = "portfolio:magnifier:selected-project";
 const MAGNIFIER_WORK_SELECTION_KEY = "portfolio:magnifier:selected-work";
-const PROJECT_SELECTION_MESSAGE = "portfolio:project-selection";
 const WORK_SELECTION_MESSAGE = "portfolio:work-selection";
 const PROJECT_SELECTION_CHANGED_EVENT = "portfolio:project-selection-changed";
 const WORK_SELECTION_CHANGED_EVENT = "portfolio:work-selection-changed";
@@ -71,13 +70,8 @@ export default function Magnifier({ initialPointer = null }) {
 
   const syncIframeSelections = useCallback(() => {
     try {
-      const selectedProject = window.localStorage.getItem(MAGNIFIER_PROJECT_SELECTION_KEY);
       const selectedWork = window.localStorage.getItem(MAGNIFIER_WORK_SELECTION_KEY);
 
-      iframeRef.current?.contentWindow?.postMessage({
-        type: PROJECT_SELECTION_MESSAGE,
-        selected: selectedProject
-      }, window.location.origin);
       iframeRef.current?.contentWindow?.postMessage({
         type: WORK_SELECTION_MESSAGE,
         selected: selectedWork
@@ -188,6 +182,10 @@ export default function Magnifier({ initialPointer = null }) {
     );
   }, []);
 
+  const mirrorScene = useCallback((layer) => {
+    syncMagnifierScene(iframeRef.current?.contentDocument, pointerRef.current, LENS_SIZE / zoomRef.current, layer);
+  }, []);
+
   const renderLens = useCallback(() => {
     const lens = lensRef.current;
     const frame = frameRef.current;
@@ -198,8 +196,8 @@ export default function Magnifier({ initialPointer = null }) {
 
     const { x: lensX, y: lensY } = getLensPosition(pointer);
     const zoomValue = zoomRef.current;
-    const frameLeft = LENS_SIZE / 2 - pointer.clientX;
-    const frameTop = LENS_SIZE / 2 - pointer.clientY;
+    const frameLeft = lens.clientWidth / 2 - pointer.clientX;
+    const frameTop = lens.clientHeight / 2 - pointer.clientY;
 
     lens.style.transform = `translate3d(${lensX}px, ${lensY}px, 0)`;
     lens.style.opacity = "1";
@@ -215,8 +213,9 @@ export default function Magnifier({ initialPointer = null }) {
     uiLayer.style.transformOrigin = `${pointer.clientX}px ${pointer.clientY}px`;
     uiLayer.style.transform = `scale(${zoomValue})`;
 
+    mirrorScene();
     drawSketchLayer();
-  }, [drawSketchLayer, syncFloatingUiLayer]);
+  }, [drawSketchLayer, syncFloatingUiLayer, mirrorScene]);
 
   const requestRender = useCallback(() => {
     if (renderFrameRef.current) return;
@@ -268,6 +267,11 @@ export default function Magnifier({ initialPointer = null }) {
   useEffect(() => {
     setPortalReady(true);
   }, []);
+
+  useEffect(() => {
+    if (!portalReady) return;
+    return subscribeMagnifier(mirrorScene);
+  }, [portalReady, mirrorScene]);
 
   useEffect(() => {
     if (!portalReady || initialPointerAppliedRef.current) return;
@@ -359,6 +363,7 @@ export default function Magnifier({ initialPointer = null }) {
     window.addEventListener("pointercancel", onPointerEnd, true);
     window.addEventListener("click", onUiChange, true);
     window.addEventListener("keyup", onUiChange);
+    window.addEventListener(MAGNIFIER_READY, onUiChange);
     window.addEventListener(PROJECT_SELECTION_CHANGED_EVENT, onUiChange);
     window.addEventListener(WORK_SELECTION_CHANGED_EVENT, onUiChange);
     window.addEventListener("pointerleave", hideLens);
@@ -366,6 +371,8 @@ export default function Magnifier({ initialPointer = null }) {
     window.addEventListener("scroll", onViewportChange, { passive: true });
     window.addEventListener(SKETCH_CHANGED_EVENT, requestRender);
 
+    const themeObserver = new MutationObserver(requestRender);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     let uiObserver = null;
     if ("MutationObserver" in window && document.body) {
       uiObserver = new MutationObserver((mutations) => {
@@ -403,6 +410,7 @@ export default function Magnifier({ initialPointer = null }) {
       window.removeEventListener("pointercancel", onPointerEnd, true);
       window.removeEventListener("click", onUiChange, true);
       window.removeEventListener("keyup", onUiChange);
+      window.removeEventListener(MAGNIFIER_READY, onUiChange);
       window.removeEventListener(PROJECT_SELECTION_CHANGED_EVENT, onUiChange);
       window.removeEventListener(WORK_SELECTION_CHANGED_EVENT, onUiChange);
       window.removeEventListener("pointerleave", hideLens);
@@ -410,6 +418,7 @@ export default function Magnifier({ initialPointer = null }) {
       window.removeEventListener("scroll", onViewportChange);
       window.removeEventListener(SKETCH_CHANGED_EVENT, requestRender);
       uiObserver?.disconnect();
+      themeObserver.disconnect();
 
       if (renderFrameRef.current) {
         window.cancelAnimationFrame(renderFrameRef.current);

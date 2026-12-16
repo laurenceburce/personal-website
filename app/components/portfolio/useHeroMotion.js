@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import createWave from "./createWave";
+import { isMagnifierView, MAGNIFIER_READY, notifyMagnifier } from "./magnifierSync";
 
 export default function useHeroMotion(theme) {
   const hero = useRef(null);
@@ -8,6 +9,14 @@ export default function useHeroMotion(theme) {
   useEffect(() => {
     const section = hero.current;
     const field = section.querySelector(".wave-field");
+    if (isMagnifierView()) {
+      document.documentElement.dataset.magnifier = "true";
+      const canvas = document.createElement("canvas");
+      canvas.style.position = "absolute";
+      field.appendChild(canvas);
+      window.parent.dispatchEvent(new Event(MAGNIFIER_READY));
+      return () => canvas.remove();
+    }
     const wave = createWave(field);
     const heading = section.querySelector("h1");
     const words = heading.querySelectorAll(".name-part");
@@ -21,6 +30,25 @@ export default function useHeroMotion(theme) {
     let frame = 0, last = 0, elapsed = 0;
     let targetX = 0, targetY = 0, x = 0, y = 0;
     let height = 1, amplitude = 1;
+    const pointer = { x: 0, y: 0, radius: 1, strength: 0 };
+    let contact = null;
+
+    function updatePointer(dt) {
+      if (!contact && pointer.strength < 0.002) { pointer.strength = 0; return; }
+      const rect = field.getBoundingClientRect();
+      const radius = Math.min(155, Math.max(84, rect.width * 0.115));
+      pointer.radius = radius;
+      const px = contact?.x - rect.left;
+      const py = contact?.y - rect.top;
+      const overWave = contact && py > 0 && py < rect.height && px >= 0 && px <= rect.width;
+      if (overWave) {
+        const follow = pointer.strength < 0.01 ? 1 : 1 - Math.exp(-dt * 18);
+        pointer.x += (px - pointer.x) * follow;
+        pointer.y += (py - pointer.y) * follow;
+      }
+      pointer.strength += ((overWave ? 1 : 0) - pointer.strength) *
+        (1 - Math.exp(-dt * (overWave ? 10 : 5)));
+    }
 
     function paint(dt) {
       const ease = 1 - Math.exp(-dt * 4);
@@ -31,6 +59,7 @@ export default function useHeroMotion(theme) {
       const a = still ? 0 : amplitude;
       const rise = Math.sin(t * 0.82) * 4 - scroll * 46;
       const shift = Math.sin(t * 0.51) * 2 + x * 9;
+      if (contact || pointer.strength) updatePointer(dt);
 
       // Leave the actions in normal flow while the three text planes drift.
       words.forEach((word, i) => {
@@ -41,7 +70,8 @@ export default function useHeroMotion(theme) {
       });
       lede.style.translate = still ? "" : `${shift * a * 0.36}px ${(rise + 3 * y) * a * 0.42}px`;
       role.style.translate = still ? "" : `${shift * a * 0.62}px ${(rise + 4 * y) * a * 0.68}px`;
-      wave.draw(t, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light);
+      wave.draw(t, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light, pointer);
+      notifyMagnifier("hero");
     }
 
     function tick(now) {
@@ -66,14 +96,22 @@ export default function useHeroMotion(theme) {
     }
 
     function follow(event) {
-      if (!visible || still || event.pointerType === "touch") return;
+      if (!visible || still || !event.isPrimary) return;
+      if (!section.contains(event.target) && !event.target.closest?.(".ft-mag-touch-surface")) {
+        reset();
+        return;
+      }
+      contact = { x: event.clientX, y: event.clientY };
+      if (event.pointerType === "touch") return;
       targetX = 2 * event.clientX / window.innerWidth - 1;
       targetY = 2 * event.clientY / window.innerHeight - 1;
     }
-    function reset() { targetX = targetY = 0; }
+    function reset() { targetX = targetY = 0; contact = null; }
+    function release(event) { if (event.pointerType !== "mouse") reset(); }
     function changeMotion(event) {
       still = event.matches || embedded;
       reset();
+      pointer.strength = x = y = 0;
       refresh();
     }
 
@@ -88,12 +126,16 @@ export default function useHeroMotion(theme) {
     // Section anchors leave the last strip of the hero behind the fixed header.
     const view = new IntersectionObserver(([entry]) => {
       visible = entry.intersectionRatio >= 0.15;
-      if (!visible) reset();
+      if (!visible) { reset(); pointer.strength = 0; }
       refresh();
     }, { threshold: 0.15 });
     view.observe(section);
-    section.addEventListener("pointermove", follow, { passive: true });
-    section.addEventListener("pointerleave", reset);
+    window.addEventListener("pointermove", follow, { passive: true });
+    window.addEventListener("pointerdown", follow, { passive: true });
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", reset);
+    window.addEventListener("blur", reset);
+    document.documentElement.addEventListener("pointerleave", reset);
     motion.addEventListener("change", changeMotion);
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -101,8 +143,12 @@ export default function useHeroMotion(theme) {
       size.disconnect();
       view.disconnect();
       cancelAnimationFrame(frame);
-      section.removeEventListener("pointermove", follow);
-      section.removeEventListener("pointerleave", reset);
+      window.removeEventListener("pointermove", follow);
+      window.removeEventListener("pointerdown", follow);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", reset);
+      window.removeEventListener("blur", reset);
+      document.documentElement.removeEventListener("pointerleave", reset);
       motion.removeEventListener("change", changeMotion);
       document.removeEventListener("visibilitychange", refresh);
       wave.dispose();

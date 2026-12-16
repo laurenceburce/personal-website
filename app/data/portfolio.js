@@ -29,6 +29,7 @@ export const projects = [
   {
     title: "Personal Portfolio Website",
     icon: "browser",
+      summary: "An interactive portfolio with an AI assistant, visitor analytics, and a floating toolkit.",
     period: "Apr 2022 – Present",
     description:
       "Designed and built this responsive personal portfolio featuring dark/light theming, an AI-powered chat assistant, OAuth authentication, visitor analytics with a MySQL-backed admin panel, a contact form with email delivery, and an interactive floating toolkit with shareable page sketch annotations, magnifier, calculator, and virtual keyboard.",
@@ -38,6 +39,7 @@ export const projects = [
   {
     title: "Spring Social Media Blog API",
     icon: "messages",
+      summary: "A microblogging API that handles account registration, sign-in, and sessions.",
     period: "Oct 2024 – Dec 2024",
     description:
       "Developed a micro-blogging backend with authentication, registration flows, session management, and scalable data access patterns.",
@@ -47,6 +49,7 @@ export const projects = [
   {
     title: "Financial Reports",
     icon: "reports",
+      summary: "Multicurrency workbooks and charts that let finance teams drill into the underlying data.",
     period: "Sep 2022 – Mar 2024",
     association: "Oracle",
     description:
@@ -56,6 +59,8 @@ export const projects = [
   {
     title: "Soil Quality Monitoring System using Low-Powered Wireless Sensor Network",
     icon: "sensor",
+      shortTitle: "Soil Quality Monitoring",
+      summary: "A low-power wireless sensor network that sends an alert when soil readings fall outside the target range.",
     period: "May 2021 – Jan 2022",
     association: "Mapúa University",
     description:
