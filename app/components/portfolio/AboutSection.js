@@ -10,9 +10,9 @@ export default function AboutSection() {
         services, improved test coverage, and supported production systems.
       </p>
       <p>
-        Today, I work with HR, marketing, and operations teams to build internal AI
-        assistants, validation platforms, and automated workflows. I focus on tools
-        that help people make decisions faster and that my team can maintain.
+        I work at Maxx Potential as an AI &amp; Automation Engineer II, currently
+        contracted to Altria. I build internal AI assistants, validation platforms,
+        and automated workflows.
       </p>
     </PortfolioSection>
   );

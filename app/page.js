@@ -5,6 +5,7 @@ import "./portfolio.css";
 import ContactSection from "./components/portfolio/ContactSection";
 import FloatingToolbar from "./components/FloatingToolbar";
 import AboutSection from "./components/portfolio/AboutSection";
+import BackgroundEffects from "./components/portfolio/BackgroundEffects";
 import EducationSection from "./components/portfolio/EducationSection";
 import HeroSection from "./components/portfolio/HeroSection";
 import ProjectsSection from "./components/portfolio/ProjectsSection";
@@ -79,6 +80,7 @@ export default function Home() {
 
   return (
     <div className="portfolio">
+      <BackgroundEffects theme={theme} />
       <a className="skip-link" href="#home">Skip to content</a>
       <SiteHeader
         navItems={navItems}
@@ -87,7 +89,7 @@ export default function Home() {
         onThemeChange={() => setTheme(theme === "dark" ? "light" : "dark")}
       />
       <main>
-        <HeroSection />
+        <HeroSection theme={theme} />
         <AboutSection />
         <WorkSection timeline={timeline} />
         <EducationSection />

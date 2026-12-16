@@ -1,13 +1,10 @@
 import { IconMail } from "./icons";
+import Wireframe from "./Wireframe";
 
-export default function HeroSection() {
+export default function HeroSection({ theme }) {
   return (
     <section id="home" className="vista" aria-labelledby="portfolio-name" tabIndex={-1}>
-      <div className="mountains" aria-hidden="true">
-        <div className="sun" />
-        <div className="meteor" />
-        <div className="meteor meteor-small" />
-      </div>
+      <Wireframe theme={theme} />
       <div className="folio-width">
         <div className="intro">
           <p className="role">Software Engineer</p>
