@@ -1,3 +1,18 @@
+const keyPaths = {
+  Shift: "M4 12l8-9 8 9h-5v8H9v-8z",
+  Enter: "M20 5v9H4m5-5-5 5 5 5",
+  Backspace: "M9 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-7-7z M12 9l6 6m0-6-6 6"
+};
+
+export function KeyIcon({ name }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={keyPaths[name]} />
+    </svg>
+  );
+}
+
 export function IcoGrid() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

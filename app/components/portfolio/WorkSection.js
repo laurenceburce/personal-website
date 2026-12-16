@@ -1,6 +1,7 @@
 import formatDurationFromPeriod from "../../utils/formatDurationFromPeriod";
 import EntryList from "./EntryList";
 import PortfolioSection from "./PortfolioSection";
+import { IconLinkArrow } from "./icons";
 
 function workSummary(entry) {
   return (
@@ -19,14 +20,14 @@ function workSummary(entry) {
   );
 }
 
-function workDetails(entry) {
+function workDetails(entry, currentMonth) {
   return (
     <>
       <div className="entry-meta">
         <span>{entry.location}</span>
-        <span>{formatDurationFromPeriod(entry.period)}</span>
+        {currentMonth && <span>{formatDurationFromPeriod(entry.period, currentMonth)}</span>}
         <a href={entry.website} target="_blank" rel="noreferrer" aria-label={`Website for ${entry.company}`}>
-          Website <span aria-hidden="true">↗</span>
+          Website <IconLinkArrow />
         </a>
       </div>
       {entry.roles.map((role) => (
@@ -43,10 +44,11 @@ function workDetails(entry) {
   );
 }
 
-export default function WorkSection({ timeline }) {
+export default function WorkSection({ timeline, currentMonth }) {
   return (
     <PortfolioSection id="work" title="Experience">
-      <EntryList kind="work" entries={timeline} summary={workSummary} details={workDetails} />
+      <EntryList kind="work" entries={timeline} summary={workSummary}
+        details={entry => workDetails(entry, currentMonth)} />
     </PortfolioSection>
   );
 }

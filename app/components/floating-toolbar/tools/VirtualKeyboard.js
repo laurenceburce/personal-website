@@ -1,20 +1,21 @@
 "use client";
 
 import { useCallback, useState } from "react";
+import { KeyIcon } from "../icons";
 
 const KB_ABC = [
   ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
   ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
   ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
-  ["⇧", "z", "x", "c", "v", "b", "n", "m", "⌫"],
-  ["Space", ".", ",", "?", "↵"]
+  ["Shift", "z", "x", "c", "v", "b", "n", "m", "Backspace"],
+  ["Space", ".", ",", "?", "Enter"]
 ];
 
 const KB_SYM = [
   ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")"],
   ["-", "+", "=", "_", "/", "\\", "[", "]", "{", "}"],
   [";", ":", "'", "\"", ",", ".", "<", ">", "|", "~"],
-  ["⌫", "Space", "↵"]
+  ["Backspace", "Space", "Enter"]
 ];
 
 function insertChar(char) {
@@ -57,7 +58,7 @@ export default function VirtualKeyboard({ mode = "abc" }) {
   const [caps, setCaps] = useState(false);
 
   const pressKey = useCallback((key) => {
-    if (key === "⇧") {
+    if (key === "Shift") {
       if (shift) {
         setShift(false);
         setCaps((value) => !value);
@@ -67,12 +68,12 @@ export default function VirtualKeyboard({ mode = "abc" }) {
       return;
     }
 
-    if (key === "⌫") {
+    if (key === "Backspace") {
       deleteChar();
       return;
     }
 
-    let char = key === "Space" ? " " : key === "↵" ? "\n" : key;
+    let char = key === "Space" ? " " : key === "Enter" ? "\n" : key;
     const upper = shift || caps;
 
     if (char.length === 1 && /[a-z]/i.test(char)) {
@@ -91,27 +92,30 @@ export default function VirtualKeyboard({ mode = "abc" }) {
       {rows.map((row, rowIndex) => (
         <div key={`${mode}-${rowIndex}`} className="ft-kb-row">
           {row.map((key) => {
-            const display = key.length === 1 && /[a-z]/i.test(key) ? (upper ? key.toUpperCase() : key) : key;
+            const hasIcon = key === "Enter" || key === "Shift" || key === "Backspace";
+            const display = key.length === 1 && upper ? key.toUpperCase() : key;
             const className = [
               "ft-kb-key",
               key === "Space" ? "ft-kb-space" : "",
-              key === "↵" ? "ft-kb-enter" : "",
-              key === "⌫" ? "ft-kb-back" : "",
-              key === "⇧" ? "ft-kb-shift" : "",
-              key === "⇧" && (shift || caps) ? "ft-kb-active" : ""
+              key === "Enter" ? "ft-kb-enter" : "",
+              key === "Backspace" ? "ft-kb-back" : "",
+              key === "Shift" ? "ft-kb-shift" : "",
+              key === "Shift" && upper ? "ft-kb-active" : ""
             ].filter(Boolean).join(" ");
 
             return (
               <button
                 key={key}
                 className={className}
+                aria-label={hasIcon ? key : undefined}
+                aria-pressed={key === "Shift" ? upper : undefined}
                 onPointerDown={(event) => {
                   event.preventDefault();
                   pressKey(key);
                 }}
                 type="button"
               >
-                {display}
+                {hasIcon ? <KeyIcon name={key} /> : display}
               </button>
             );
           })}

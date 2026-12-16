@@ -1,3 +1,5 @@
+import createWaterSurface from "./waterSurface.mjs";
+
 // All points live on a surface in camera space. The same seeds are used for
 // both themes, reduced motion and the Canvas 2D fallback.
 function generatePoints(compact) {
@@ -38,6 +40,20 @@ const vertexSource = `
   uniform float time, scale, span, light, dt, activePointer;
   uniform vec2 eye, viewport;
   uniform vec4 cursor;
+  uniform sampler2D water;
+  uniform vec4 waterGrid;
+
+  float waterHeight(vec2 surface) {
+    if (cursor.w == 0.0) return 0.0;
+    vec2 uv = surface * waterGrid.xy + waterGrid.zw;
+#if __VERSION__ >= 300
+    vec2 packedHeight = texture(water, uv).rg;
+#else
+    vec2 packedHeight = texture2D(water, uv).ra;
+#endif
+    // The two channels interpolate together, retaining subpixel precision.
+    return (dot(packedHeight, vec2(65280.0, 255.0)) - 32768.0) / 128.0;
+  }
 
   // Measure proximity to the individual moving point in CSS pixels. Some
   // points stay close to their row so the wave remains intact under a hold.
@@ -77,9 +93,19 @@ const vertexSource = `
                  + 0.008 * particle.z;
     float depth = 0.59 / z;
     float u = (particle.x - eye.x) / z;
+    // Sample in the undisturbed water, so the front travels across ridges
+    // without chasing the particles it has already pushed up.
+    vec2 surface = vec2(0.5 * u + 0.5, 0.04 + (0.59 + eye.y - 0.38 * height) / z);
+    float lift = waterHeight(surface * viewport);
+    float limit = min(60.0, viewport.y * 0.14);
+    lift *= limit * inversesqrt(limit * limit + lift * lift);
+    float weight = smoothstep(0.19, 0.34, depth) * (1.0 - smoothstep(0.78, 1.08, depth));
+    height += lift * z / viewport.y * weight;
     float v = 0.04 + (0.59 - height + eye.y) / z;
     float seed = smoothstep(0.17, 0.99, fract(37.23 * particle.z + 13.49 * particle.w));
-    float mobility = 0.015 + 1.22 * seed * seed;
+    float mobility = 0.015 + 1.42 * seed * seed;
+    // Let fast-moving crests stay connected while points scatter under a hold.
+    mobility *= 1.0 - 0.6 * smoothstep(4.0, 29.0, abs(lift));
     vec3 local = interact(vec2(0.5 * u + 0.5, v) * viewport, mobility);
 #if __VERSION__ >= 300
     response = local;
@@ -93,7 +119,8 @@ const vertexSource = `
     float farBlur = 1.0 - smoothstep(0.19, 0.37, depth);
     float blur = 22.0 * nearBlur + 5.5 * farBlur;
     float size = 1.9 + 2.0 * particle.w + 1.8 * depth;
-    float glow = local.z * (0.60 * local.z + 0.42 * seed);
+    float front = smoothstep(3.0, 39.0, lift) * weight;
+    float glow = local.z * (0.68 * local.z + 0.46 * seed) + 0.19 * front;
     gl_PointSize = (size + blur + 1.8 * glow) * scale;
     float crest = smoothstep(-0.10, 0.135, height);
     float spark = 0.18 + 0.82 * particle.w * particle.w;
@@ -101,7 +128,7 @@ const vertexSource = `
     float power = spark * (0.32 + 0.87 * crest) * (0.18 + 1.7 * band * band);
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= 1.0 - 0.48 * farBlur;
-    power *= 1.0 + 0.52 * glow;
+    power *= 1.0 + 0.65 * glow + 0.55 * front;
     vec3 cyan = mix(vec3(0.025, 0.38, 0.82), vec3(0.14, 0.98, 1.0), crest);
     vec3 teal = mix(vec3(0.06, 0.33, 0.60), vec3(0.0, 0.60, 0.65), crest);
     tint = vec4(mix(cyan, teal, light), power);
@@ -124,6 +151,41 @@ const fragmentSource = `
     color = vec4(tint.rgb * alpha, alpha);
   }
 `;
+
+function waterTexture(gl, persistent) {
+  const texture = gl.createTexture();
+  const format = persistent ? gl.RG : gl.LUMINANCE_ALPHA;
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  let surface, data;
+  return {
+    resize(width, height, grid) {
+      surface = createWaterSurface(width, height);
+      const { cols, rows, cell, offset } = surface;
+      data = new Uint8Array(cols * rows * 2);
+      // A frame can render before the first simulation step after resizing.
+      for (let i = 0; i < data.length; i += 2) data[i] = 128;
+      gl.texImage2D(gl.TEXTURE_2D, 0, persistent ? gl.RG8 : format, cols, rows, 0, format, gl.UNSIGNED_BYTE, data);
+      gl.uniform4fv(grid, [1 / (cols * cell), 1 / (rows * cell), offset / (cols * cell), offset / (rows * cell)]);
+    },
+    update(pointer) {
+      if (!surface.advance(pointer)) return;
+      const { cols, rows, lift } = surface;
+      // Split signed height into bytes for linear filtering on both WebGL versions.
+      for (let i = 0; i < lift.length; i++) {
+        const value = Math.min(65535, Math.max(0, Math.round(lift[i] * 128) + 32768));
+        data[2 * i] = value >> 8;
+        data[2 * i + 1] = value & 255;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, format, gl.UNSIGNED_BYTE, data);
+    },
+    dispose() { gl.deleteTexture(texture); }
+  };
+}
 
 function createWebGL(canvas) {
   // Keep the last frame visible after a resize when reduced motion stops drawing.
@@ -153,6 +215,8 @@ function createWebGL(canvas) {
   const activePointer = uniform("activePointer");
   const dt = uniform("dt");
   const light = uniform("light");
+  const water = waterTexture(gl, persistent);
+  const waterGrid = uniform("waterGrid");
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   const particle = gl.getAttribLocation(program, "particle");
@@ -170,6 +234,7 @@ function createWebGL(canvas) {
   return {
     resize(points, scale, span) {
       gl.viewport(0, 0, canvas.width, canvas.height);
+      water.resize(canvas.clientWidth, canvas.clientHeight, waterGrid);
       gl.uniform2f(uniform("viewport"), canvas.clientWidth, canvas.clientHeight);
       gl.uniform1f(uniform("scale"), scale);
       gl.uniform1f(uniform("span"), span);
@@ -184,6 +249,7 @@ function createWebGL(canvas) {
       }
     },
     draw(t, x, y, isLight, pointer) {
+      water.update(pointer);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(time, t);
       gl.uniform2f(eye, x, y);
@@ -212,6 +278,7 @@ function createWebGL(canvas) {
       }
     },
     dispose() {
+      water.dispose();
       for (const state of states) gl.deleteBuffer(state);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);

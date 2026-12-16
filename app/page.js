@@ -14,15 +14,18 @@ import SkillsSection from "./components/portfolio/SkillsSection";
 import WorkSection from "./components/portfolio/WorkSection";
 import { navItems, projects, skillGroups, timeline } from "./data/portfolio";
 import useActiveSection from "./hooks/useActiveSection";
+import useCurrentMonth from "./hooks/useCurrentMonth";
 import usePortfolioAnalytics from "./hooks/usePortfolioAnalytics";
 import useRevealAnimations from "./hooks/useRevealAnimations";
 import useThemePreference from "./hooks/useThemePreference";
 import { trackAnalyticsEvent } from "./utils/analyticsClient";
+import { completedExperienceYears } from "./utils/formatDurationFromPeriod";
 
 export default function Home() {
   const { theme, setTheme } = useThemePreference();
   const activeSectionId = useActiveSection(navItems);
   const analytics = usePortfolioAnalytics();
+  const currentMonth = useCurrentMonth();
 
   useRevealAnimations();
 
@@ -90,8 +93,8 @@ export default function Home() {
       />
       <main>
         <HeroSection theme={theme} />
-        <AboutSection />
-        <WorkSection timeline={timeline} />
+        <AboutSection years={currentMonth && completedExperienceYears(timeline, currentMonth)} />
+        <WorkSection timeline={timeline} currentMonth={currentMonth} />
         <EducationSection />
         <SkillsSection skillGroups={skillGroups} />
         <ProjectsSection projects={projects} />

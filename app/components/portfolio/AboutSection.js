@@ -1,18 +1,23 @@
 import PortfolioSection from "./PortfolioSection";
 
-export default function AboutSection() {
+export default function AboutSection({ years }) {
   return (
     <PortfolioSection id="about" title="About me">
       <p>
-        I’m a software engineer with <strong>3+ years of experience</strong> in
-        enterprise software and a growing focus on AI and automation. At Oracle,
-        I worked on <strong>Oracle SaaS ERP</strong> products, built backend
-        services, improved test coverage, and supported production systems.
+        I’m a software engineer
+        {years > 0 && <> with <strong>{years}+ {years === 1 ? "year" : "years"} of experience</strong></>}{" "}
+        building enterprise software. Previously, I worked for <strong>Oracle</strong> on
+        SaaS ERP products. I built backend services, improved test coverage,
+        and supported production systems.
       </p>
       <p>
-        I work at Maxx Potential as an AI &amp; Automation Engineer II, currently
-        contracted to Altria. I build internal AI assistants, validation platforms,
-        and automated workflows.
+        Currently, I work at <strong>Maxx Potential</strong> as an AI &amp; Automation
+        Engineer II and am contracted to <strong>Altria</strong>. I build internal
+        AI assistants, develop tools that check content for compliance, and
+        automate workflows.
+      </p>
+      <p>
+        I use Python, JavaScript, FastAPI, PostgreSQL, and Microsoft Copilot Studio most often.
       </p>
     </PortfolioSection>
   );

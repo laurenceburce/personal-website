@@ -25,43 +25,38 @@ const monthIndexByName = {
   dec: 11
 };
 
-function parseMonthYear(value) {
-  const parts = value.trim().toLowerCase().split(/\s+/);
-  if (parts.length < 2) return null;
-
-  const monthToken = parts[0].replace(/\./g, "");
-  const month = monthIndexByName[monthToken];
-  const year = Number(parts[1]);
-
-  if (month === undefined || Number.isNaN(year)) {
-    return null;
-  }
-
-  return { month, year };
+function parseMonth(value) {
+  const match = value.trim().toLowerCase().match(/^([a-z]+)\.?\s+(\d{4})$/);
+  if (!match) return null;
+  const month = monthIndexByName[match[1]];
+  return Number.isInteger(month) ? Number(match[2]) * 12 + month : null;
 }
 
-function monthStamp(dateParts) {
-  return dateParts.year * 12 + dateParts.month;
+function monthRange(period, current) {
+  const [from, to] = (period || "").split(/\s*[-–—]\s*/);
+  if (!from || !to) return null;
+  const start = parseMonth(from);
+  const end = to.trim().toLowerCase() === "present" ? current : parseMonth(to);
+  return start === null || end === null || end < start ? null : { start, end };
 }
 
-export default function formatDurationFromPeriod(period) {
-  const [startRaw, endRaw] = period.split(" - ").map((value) => value.trim());
-  if (!startRaw || !endRaw) return period;
-
-  const start = parseMonthYear(startRaw);
-  if (!start) return period;
-
-  let end;
-  if (endRaw.toLowerCase() === "present") {
-    const now = new Date();
-    end = { month: now.getMonth(), year: now.getFullYear() };
-  } else {
-    end = parseMonthYear(endRaw);
+export function completedExperienceYears(timeline, today = new Date()) {
+  const current = today.getFullYear() * 12 + today.getMonth();
+  const worked = new Set();
+  for (const { period } of timeline) {
+    const range = monthRange(period, current);
+    if (!range) continue;
+    // Count each completed calendar month once, including a past role's final month.
+    const stop = Math.min(range.end + 1, current);
+    for (let month = range.start; month < stop; month++) worked.add(month);
   }
+  return Math.floor(worked.size / 12);
+}
 
-  if (!end) return period;
-
-  const totalMonths = Math.max(1, monthStamp(end) - monthStamp(start));
+export default function formatDurationFromPeriod(period, now = new Date()) {
+  const range = monthRange(period, now.getFullYear() * 12 + now.getMonth());
+  if (!range) return period;
+  const totalMonths = Math.max(1, range.end - range.start);
   const years = Math.floor(totalMonths / 12);
   const months = totalMonths % 12;
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { drawSticker, StickerIcon, stickerName } from "./stickers";
 
 const MAX_DPR = 2;
 const MAX_LIVE_CANVAS_PIXELS = 12_000_000;
@@ -61,7 +62,7 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
     stickersRef.current = stickers;
   }, [stickers]);
 
-  const resizeCanvas = () => {
+  const resizeCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -113,7 +114,7 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
     }
 
     dimensionsRef.current = { width: nextWidth, height: nextHeight, dpr };
-  };
+  }, []);
 
   const clearCanvas = () => {
     const canvas = canvasRef.current;
@@ -130,7 +131,7 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
     notifySketchChanged(null, false);
   };
 
-  const loadMarkup = (markup) => {
+  const loadMarkup = useCallback((markup) => {
     if (!markup) return;
 
     const canvas = canvasRef.current;
@@ -180,7 +181,7 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
       notifySketchChanged(null, true);
     };
     image.src = markup.canvasDataUrl;
-  };
+  }, [resizeCanvas]);
 
   const getMarkup = () => {
     resizeCanvas();
@@ -296,15 +297,7 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
       0, 0, canvas.width, canvas.height,
       0, 0, outputCanvas.width, outputCanvas.height
     );
-    stickersRef.current.forEach((item) => {
-      outputContext.save();
-      outputContext.font = `${Math.round(item.size * scale)}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
-      outputContext.textAlign = "center";
-      outputContext.textBaseline = "middle";
-      outputContext.fillStyle = item.color || "#f8fafc";
-      outputContext.fillText(item.value, item.x * scale, item.y * scale);
-      outputContext.restore();
-    });
+    stickersRef.current.forEach((item) => drawSticker(outputContext, item, scale));
 
     const link = document.createElement("a");
     link.href = outputCanvas.toDataURL("image/png");
@@ -343,7 +336,7 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
       window.removeEventListener("resize", resizeCanvas);
       resizeObserver?.disconnect();
     };
-  }, [mounted]);
+  }, [mounted, loadMarkup, resizeCanvas]);
 
   const getPoint = (event) => ({
     x: event.pageX,
@@ -540,9 +533,9 @@ const PageSketchOverlay = forwardRef(function PageSketchOverlay({
             onPointerUp={stopStickerDrag}
             onPointerCancel={stopStickerDrag}
             type="button"
-            aria-label={`Move sticker ${item.value}`}
+            aria-label={`Move sticker ${stickerName(item.value)}`}
           >
-            {item.value}
+            <StickerIcon value={item.value} />
           </button>
         ))}
       </div>

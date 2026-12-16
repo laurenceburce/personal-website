@@ -1,5 +1,6 @@
 import formatDurationFromPeriod from "../../utils/formatDurationFromPeriod";
 import PortfolioSection from "./PortfolioSection";
+import { IconLinkArrow } from "./icons";
 
 export default function EducationSection() {
   return (
@@ -17,11 +18,14 @@ export default function EducationSection() {
             <span>Manila, Philippines</span>
             <span>{formatDurationFromPeriod("Aug 2017 - Feb 2022")}</span>
             <a href="https://www.mapua.edu.ph" target="_blank" rel="noreferrer" aria-label="Website for Mapúa University">
-              Website <span aria-hidden="true">↗</span>
+              Website <IconLinkArrow />
             </a>
           </div>
           <p>Specialization in HP Unix Administration · Academic Scholar</p>
-          <p>GWA 2.01 / 1.00 · GPA equivalent ≈ 3.4</p>
+          <p className="education-grades">
+            <span>GPA: 3.4 <span className="grade-divider" aria-hidden="true">|</span> GWA: 2.01</span>{" "}
+            <span className="grade-scale">(1.00 Scale)</span>
+          </p>
         </div>
         <span className="period">Aug 2017 – Feb 2022</span>
       </article>

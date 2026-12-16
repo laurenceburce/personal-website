@@ -1,4 +1,4 @@
-import { IconGitHub, IconLinkedIn, IconMail, IconPhone } from "./icons";
+import { IconGitHub, IconLinkedIn, IconLinkArrow, IconMail, IconPhone } from "./icons";
 import { SidebarAnalyticsPanel } from "./SidebarAnalytics";
 
 export function SocialLinks() {
@@ -26,7 +26,7 @@ export default function ContactSection({ analytics }) {
         </div>
       </div>
       <div className="colophon">
-        <a href="#home">Laurence Alec Burce ↑</a>
+        <a href="#home">Laurence Alec Burce <IconLinkArrow up /></a>
         <SidebarAnalyticsPanel analytics={analytics} />
       </div>
     </footer>

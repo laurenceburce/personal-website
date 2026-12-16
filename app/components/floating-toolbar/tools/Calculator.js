@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { IcoClose, IcoHistory } from "../icons";
+import { IcoClose, IcoHistory, KeyIcon } from "../icons";
 
 const CALC_ROWS = [
-  ["C", "⌫", "%", "÷"],
+  ["C", "Backspace", "%", "÷"],
   ["7", "8", "9", "×"],
   ["4", "5", "6", "−"],
   ["1", "2", "3", "+"],
@@ -94,7 +94,7 @@ export default function Calculator({
       return;
     }
 
-    if (btn === "⌫") {
+    if (btn === "Backspace") {
       setDisplay((value) => (value.length > 1 ? value.slice(0, -1) : "0"));
       return;
     }
@@ -222,11 +222,12 @@ export default function Calculator({
           {CALC_ROWS.flat().map((btn) => (
             <button
               key={btn}
-              className={`ft-calc-btn${btn === "C" ? " ft-calc-ac" : ""}${["±", "%", "⌫"].includes(btn) ? " ft-calc-util" : ""}${["÷", "×", "−", "+"].includes(btn) ? " ft-calc-op" : ""}${btn === "=" ? " ft-calc-eq" : ""}`}
+              className={`ft-calc-btn${btn === "C" ? " ft-calc-ac" : ""}${["±", "%", "Backspace"].includes(btn) ? " ft-calc-util" : ""}${["÷", "×", "−", "+"].includes(btn) ? " ft-calc-op" : ""}${btn === "=" ? " ft-calc-eq" : ""}`}
+              aria-label={btn === "Backspace" ? btn : undefined}
               onClick={() => handle(btn)}
               type="button"
             >
-              {btn}
+              {btn === "Backspace" ? <KeyIcon name={btn} /> : btn}
             </button>
           ))}
         </div>

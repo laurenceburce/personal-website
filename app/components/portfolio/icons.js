@@ -1,3 +1,13 @@
+export function IconLinkArrow({ up = false }) {
+  return (
+    <svg width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden="true" style={{ verticalAlign: "-0.13em", flexShrink: 0 }}>
+      <path d={up ? "M8 14V2m-5 5 5-5 5 5" : "M3.5 12.5l9-9m-8 0h8v8"} />
+    </svg>
+  );
+}
+
 export function IconMail() {
   return (
     <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>

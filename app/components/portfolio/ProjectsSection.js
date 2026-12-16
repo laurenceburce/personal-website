@@ -1,7 +1,7 @@
 import useEmblaCarousel from "embla-carousel-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Skills } from "./SkillsSection";
-import { IconGitHub } from "./icons";
+import { IconGitHub, IconLinkArrow } from "./icons";
 import { isMagnifierView } from "./magnifierSync";
 import ProjectArt from "./ProjectArt";
 import useProjectGlide from "./useProjectGlide";
@@ -28,12 +28,12 @@ function ProjectDetails({ project, index, expanded, close }) {
           <div className="project-links">
             {project.link && (
               <a href={project.link} target="_blank" rel="noreferrer" data-project={project.title}>
-                <IconGitHub />View repository <span aria-hidden="true">↗</span>
+                <IconGitHub />View repository <IconLinkArrow />
               </a>
             )}
             {project.paper && (
               <a href={project.paper} target="_blank" rel="noreferrer" data-project={project.title}>
-                IEEE research paper <span aria-hidden="true">↗</span>
+                IEEE research paper <IconLinkArrow />
               </a>
             )}
           </div>

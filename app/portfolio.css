@@ -447,6 +447,11 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
   gap: .6rem 1.35rem;
 }
 .entry-meta { margin-bottom: 1.1rem; font-size: .88rem; }
+.entry-meta a, .colophon a {
+  display: inline-flex;
+  align-items: center;
+  gap: .25em;
+}
 .entry-meta a, .project-links a {
   color: var(--brand);
   font-weight: 700;
@@ -465,6 +470,26 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
 }
 .education-entry .period { padding-top: .35rem; }
 .education-entry .entry-meta { margin-top: .95rem; }
+.education-entry .education-grades {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem .65rem;
+  margin-top: .45rem;
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.grade-divider { margin-inline: .25rem; color: var(--soft); font-weight: 400; }
+.grade-scale {
+  border: 1px solid color-mix(in srgb, var(--brand) 30%, transparent);
+  border-radius: 999px;
+  padding: .2rem .6rem;
+  background: color-mix(in srgb, var(--brand) 8%, var(--canvas));
+  color: var(--brand);
+  font-size: .8rem;
+  line-height: 1.4;
+}
 .skill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
 .skill-grid h3 { font-weight: 700; font-size: 1.05rem; margin-bottom: .85rem; }
 .tech-list, .project-links a, .contact-links a { display: flex; align-items: center; gap: .5rem; }
@@ -651,6 +676,7 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
   .project-panel > div:first-of-type { padding-right: 3rem; }
 }
 @media (max-width: 680px) {
+  .entry-meta { column-gap: .9rem; }
   #projects { width: calc(100% - var(--gutter)); margin-inline: var(--gutter) 0; }
   #projects .project-bar, #projects .section-content { margin-right: var(--gutter); }
   .project-slide { flex-basis: 89%; flex-basis: round(up, 89%, 1px); }

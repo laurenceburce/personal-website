@@ -19,7 +19,7 @@ export const metadata = {
   manifest: "/manifest.webmanifest",
   title: "Laurence Alec Burce | Software Engineer",
   description:
-    "Portfolio of Laurence Alec Burce - software engineer with 3 years of experience in Oracle SaaS ERP systems, client web apps, AI automation, and Copilot Studio chatbots.",
+    "Laurence Alec Burce is a software engineer building enterprise applications, backend services, internal AI assistants, and automated workflows.",
   alternates: {
     canonical: "/"
   },
