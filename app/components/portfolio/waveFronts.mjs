@@ -1,3 +1,5 @@
+import { strokeRadius } from "./particleLayout.mjs";
+
 // A stroke gathers one travelling crest. Local ripples dissipate in the
 // shallow-water solver, but this part of the impulse travels to open water.
 export default function createWaveFronts(width, height, previous) {
@@ -12,6 +14,10 @@ export default function createWaveFronts(width, height, previous) {
       speed: front.speed * scale, travel: front.travel * scale
     };
   }) : [];
+  // A longer stroke gathers a wider crest. A tall portrait canvas shouldn't
+  // make a small vertical swipe reach all the way across the screen.
+  const radius = strokeRadius(width);
+  const amplitude = 0.142 * Math.min(height, width * 1.1);
   let drawing = null, idle = 0;
 
   function advance(pointer, scroll) {
@@ -57,9 +63,7 @@ export default function createWaveFronts(width, height, previous) {
     for (let n = fronts.length - 1; n >= 0; n--) {
       const { x, y, tx, ty, speed, travel } = fronts[n];
       const released = fronts[n] !== drawing;
-      const run = 1 / Math.hypot(tx / width, ty / height);
-      const radius = Math.max(52, Math.min(165, run * 0.09));
-      const reach = Math.min(height * 0.36, Math.max(78, 0.205 * height) + 0.12 * travel);
+      const reach = Math.min(radius * 2, radius * 1.15 + 0.12 * travel);
       const strength = 1 - Math.exp(-travel / (0.7 * radius));
       const extentX = 2.2 * radius * Math.abs(tx) + reach * Math.abs(ty);
       const extentY = 2.2 * radius * Math.abs(ty) + reach * Math.abs(tx);
@@ -81,7 +85,7 @@ export default function createWaveFronts(width, height, previous) {
           const profile = (1 - side * side) * (1 - along * along);
           const weight = strength * profile * profile;
           const k = j * cols + i;
-          lift[k] += height * 0.142 * weight;
+          lift[k] += amplitude * weight;
           // While drawing, the cursor already supplies the forward velocity.
           if (released) {
             vx[k] += tx * speed * 0.54 * weight;

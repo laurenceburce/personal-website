@@ -1,3 +1,4 @@
+import { strokeRadius } from "./particleLayout.mjs";
 import createParticlePressure from "./particlePressure.mjs";
 
 const CAMERA_HEIGHT = 0.59;
@@ -23,7 +24,7 @@ export default function createParticleFlow(points, current = 0, span = 1) {
   let pressure;
 
   function advance(pointer, width, height, scroll = 0, water) {
-    const { dt, dx, dy, x, y, radius } = pointer;
+    const { dt, dx, dy, x, y, pressed } = pointer;
     const distance = Math.hypot(dx, dy);
     const resized = water !== lastWater && water?.modified;
     if (!width || !height || (!dt && !resized)) return false;
@@ -62,8 +63,8 @@ export default function createParticleFlow(points, current = 0, span = 1) {
 
     if (pressure === undefined) pressure = createParticlePressure(state, width, height);
     pressure?.update(dt);
-    const reach = Math.min(radius * 0.74, width * 0.22);
-    const pressed = radius > 165;
+    const reach = strokeRadius(width, pressed);
+    const couplingLength = Math.min(22, reach * 0.3);
     const tx = distance ? dx / distance : 0, ty = distance ? dy / distance : 0;
     // Limit the speed along the stroke as a whole. Clipping just its depth
     // component would make a diagonal swipe drift away from the crest.
@@ -89,7 +90,7 @@ export default function createParticleFlow(points, current = 0, span = 1) {
           // All the foam in the same patch takes the same impulse.
           const side = tx * ry - ty * rx;
           const curl = 1.25 * side / (1 + 3 * (rx * rx + ry * ry));
-          const coupling = 1 - Math.exp(-distance * edge * edge / 22);
+          const coupling = 1 - Math.exp(-distance * edge * edge / couplingLength);
           // Water displaced by the leading edge escapes sideways. Reversing
           // the stroke reverses both the normal and the side, so this part of
           // the momentum keeps carrying the two flanks apart.

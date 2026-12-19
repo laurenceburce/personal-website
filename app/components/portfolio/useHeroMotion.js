@@ -39,7 +39,7 @@ export default function useHeroMotion(theme) {
     let frame = 0, last = 0, elapsed = 0;
     let targetX = 0, targetY = 0, x = 0, y = 0;
     let height = 1, amplitude = 1;
-    const pointer = { x: 0, y: 0, dx: 0, dy: 0, radius: 165, active: false, strength: 0, dt: 0 };
+    const pointer = { x: 0, y: 0, dx: 0, dy: 0, pressed: false, active: false, strength: 0, dt: 0 };
     let input = null;
 
     function updatePointer(dt) {
@@ -58,7 +58,7 @@ export default function useHeroMotion(theme) {
           pointer.y = v;
           pointer.dx = dx;
           pointer.dy = dy;
-          pointer.radius = input.pressed ? 205 : 165;
+          pointer.pressed = input.pressed;
           pointer.strength += (1 - pointer.strength) * (1 - Math.exp(-dt * 7));
         }
         input.lastX = input.x;

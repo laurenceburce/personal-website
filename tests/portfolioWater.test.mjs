@@ -31,7 +31,7 @@ test("new wave shapes blend in continuously after the initial targets are reache
 });
 
 const pointer = (x, overrides) => ({
-  active: true, strength: 1, radius: 165, x, y: 175, dx: 0, dy: 0, dt: 1 / 60, ...overrides
+  active: true, strength: 1, pressed: false, x, y: 175, dx: 0, dy: 0, dt: 1 / 60, ...overrides
 });
 
 test("the prevailing current carries idle particles sideways, faster in the foreground", () => {
@@ -70,12 +70,34 @@ test("crests and idle particles travel together at every depth and layout width"
 test("a stroke pushes both flanks forward and deflects them in opposite depth directions", () => {
   const flow = createParticleFlow([
     0.04, 1, 0.4, 1, 0.05, 1.25, 0.4, 1, // points on either side of the cursor
-    0, 0.85, 0.4, 1, 0, 1.6, 0.4, 1       // outer edges of the stroke
+    0, 0.90, 0.4, 1, 0, 1.45, 0.4, 1,    // inside the narrower stroke
+    0, 0.85, 0.4, 1, 0, 1.6, 0.4, 1       // outside it
   ]);
   flow.advance(pointer(505, { dx: 10, y: 285 }), 1000, 500);
   assert.ok(flow.state[2] > 0 && flow.state[6] > 0);
   assert.ok(flow.state[3] > 0 && flow.state[7] < 0);
   assert.ok(flow.state[10] > 0 && flow.state[14] > 0);
+  assert.equal(flow.state[18], 0);
+  assert.equal(flow.state[22], 0);
+});
+
+test("a short vertical swipe stays local in both phone views and on desktop", () => {
+  for (const [width, height] of [[390, 615], [390, 1198], [1440, 720]]) {
+    const x = width / 2, y = 0.63 * height;
+    const outside = width === 390 ? 65 : 100;
+    const flow = createParticleFlow([0, 1, 0, 1, 2 * outside / width, 1, 0, 1]);
+    const water = createWaterSurface(width, height);
+    for (let i = 1; i <= 5; i++) {
+      const stroke = pointer(x, { y: y + 6 * i, dy: 6, pressed: true });
+      water.advance(stroke);
+      flow.advance(stroke, width, height, 0, water);
+    }
+    assert.ok(flow.state[3] > 100);
+    assert.equal(flow.state[7], 0);
+    // Also check the shared crest, separate from the direct particle impulse.
+    assert.ok(water.sample(x, y + 45).lift > 10);
+    assert.ok(Math.abs(water.sample(x + outside + 25, y + 45).lift) < 1);
+  }
 });
 
 test("a pushed parcel coasts, then rejoins the current at its new position", () => {
@@ -167,7 +189,7 @@ test("particle momentum is consistent across frame rates", () => {
 
 test("a stationary pointer adds no impulse and a paused frame preserves momentum", () => {
   const flow = createParticleFlow([0, 1, 0.49, 1]);
-  const still = pointer(500, { y: 315, radius: 205 });
+  const still = pointer(500, { y: 315, pressed: true });
   assert.equal(flow.advance(still, 1000, 500), false);
   flow.advance({ ...still, dx: 40 }, 1000, 500);
   const paused = flow.state.slice();
@@ -254,6 +276,18 @@ test("a fixed simulation step keeps motion consistent across frame rates", () =>
   }
 });
 
+test("taps begin in a small patch before the ripple spreads", () => {
+  for (const [width, height] of [[390, 615], [390, 1198], [1440, 720]]) {
+    const water = createWaterSurface(width, height);
+    const sample = dx => water.sample(width / 2 + dx, height * 0.54).ripple;
+    water.splash(0.5, 0.5);
+    assert.ok(sample(8) > 10);
+    assert.ok(Math.abs(sample(40)) < 0.1);
+    for (let i = 0; i < 12; i++) water.advance(pointer(0, { active: false }));
+    assert.ok(sample(40) > 5);
+  }
+});
+
 test("a tap ripple rolls through the surface slowly and is foreshortened in depth", () => {
   const water = createWaterSurface(390, 450);
   const idle = pointer(0, { active: false, strength: 0 });
@@ -328,7 +362,7 @@ test("ripples drift with the water and displace existing foam without breaking t
 
 test("holding the pointer creates a shallow depression and pausing preserves the surface", () => {
   const water = createWaterSurface(390, 448);
-  for (let i = 0; i < 90; i++) water.advance(pointer(200, { radius: 205 }));
+  for (let i = 0; i < 90; i++) water.advance(pointer(200, { pressed: true }));
   assert.ok(water.lift.some(v => v < -2));
   assert.ok(water.lift.every(v => Math.abs(v) < 25));
   const paused = water.lift.slice();
@@ -458,6 +492,20 @@ test("drawing density scales with water area without an unbounded simulation", (
     last = count;
   }
   assert.ok(particleLayout(430, 530, true).count > particleLayout(360, 340, true).count);
+});
+
+test("portrait full screen adds depth without stretching wave height", () => {
+  const inline = particleLayout(390, 615, true);
+  const wide = particleLayout(844, 554, false, true);
+  const tall = particleLayout(390, 1198, true, true);
+  const taller = particleLayout(390, 1370, true, true);
+  assert.equal(inline.heightScale, 1);
+  assert.equal(wide.heightScale, 1);
+  assert.equal(inline.layers, 0);
+  assert.equal(wide.layers, 0);
+  assert.ok(tall.heightScale * 1198 < 390);
+  assert.ok(Math.abs(tall.heightScale * 1198 - taller.heightScale * 1370) < 0.01);
+  assert.ok(taller.layers > tall.layers && tall.layers > 0);
 });
 
 test("a short push carries a crest to the far edge against the current, then exits", () => {

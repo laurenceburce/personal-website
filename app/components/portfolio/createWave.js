@@ -52,7 +52,7 @@ const vertexSource = `
   attribute float tapLift;
   varying vec4 tint;
 #endif
-  uniform float scale, span, light;
+  uniform float scale, span, light, heightScale, layers;
   uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
   uniform vec2 viewport;
   uniform vec3 scatter; // parcel spacing and sample index
@@ -97,8 +97,8 @@ const vertexSource = `
       float age = max(0.0, splash.z - 0.05 * grain);
       float flight = mix(0.26, ${SPLASH_SECONDS} - 0.05, seed);
       float speed = (195.0 - 108.0 * seed) * (0.66 + 0.7 * fract(particle.y * 53.31 + splash.w));
-      vec2 offset = direction * (6.0 + 7.0 * grain + age * speed);
-      offset.y -= 715.0 * age * (flight - age);
+      vec2 offset = direction * (3.0 + 4.0 * grain + 0.62 * age * speed);
+      offset.y -= 515.0 * age * (flight - age);
       gl_PointSize = (4.8 + 4.6 * grain * grain) * scale;
       float alpha = smoothstep(0.0, 0.055, age) * (1.0 - smoothstep(0.72 * flight, flight, age));
       vec2 position = splash.xy + offset / viewport;
@@ -124,18 +124,22 @@ const vertexSource = `
     // before evaluating the swell, so passing through a crest can't stamp
     // that same ridge and its highlights onto a new set of particles.
     vec2 shift = surface.xy / viewport;
-    float sourceZ = 0.59 / clamp(depth - shift.y, 0.19, 1.11);
-    vec2 point = vec2((u - 2.0 * shift.x) * span * sourceZ, sourceZ);
+    // A tall view looks farther across the water. Sample more depth about
+    // the centre row while keeping the horizontal current and tap pick aligned.
+    float sourceDepth = clamp(depth - shift.y, 0.19, 1.11);
+    float sourceZ = 0.59 / sourceDepth;
+    vec2 point = vec2((u - 2.0 * shift.x) * span * sourceZ, sourceZ + layers * (0.48 - sourceDepth));
     float turn = waves[4].z;
     // Where a stroke forms a new crest, the shared elevation takes over
     // from the ambient swell, including its orbit and reflected light.
-    float front = smoothstep(0.01, 0.10, abs(surface.z) / viewport.y);
+    float waterHeight = viewport.y * heightScale;
+    float front = smoothstep(0.01, 0.10, abs(surface.z) / waterHeight);
     float broken = 1.0 - (1.0 - front) * exp(-surface.w - 0.012 * length(surface.xy));
     vec3 mainWave = swell(waves[0], point, turn);
     vec3 fold = swell(waves[1], point + mainWave.xy, turn * 1.6);
     // As a crest breaks, release its orbital motion and let short waves
     // cross the displaced water independently of the original swell.
-    vec2 water = vec2(u * span * z, z);
+    vec2 water = vec2(u * span * z, z + layers * (0.48 - depth));
     vec3 ripple = swell(waves[2], water + (1.0 - broken) * fold.xy, turn * 2.3);
     ripple *= 1.0 - 0.75 * front;
     vec3 detail = swell(waves[3], water, turn * 3.1);
@@ -144,23 +148,25 @@ const vertexSource = `
     float height = (mainWave.z + fold.z) * (1.0 - 0.94 * broken)
                  + ripple.z + detail.z + 0.014 * grain.x;
     u = (u * z + orbit.x / span) / (z + orbit.y);
-    z += orbit.y;
+    z += orbit.y * heightScale;
     float lift = surface.z;
-    float limit = viewport.y * 0.20;
+    float limit = waterHeight * 0.20;
     lift *= limit * inversesqrt(limit * limit + lift * lift);
     float weight = smoothstep(0.19, 0.34, depth) * (1.0 - smoothstep(0.78, 1.08, depth));
     // A tap rides the local crest and its orbit, without breaking it.
-    height += (lift * weight + tapLift) * z / viewport.y;
-    float v = 0.04 + (0.59 - height + scroll) / z;
+    float elevation = height * heightScale + (lift * weight + tapLift) * z / viewport.y;
+    float v = 0.04 + (0.59 - elevation + scroll) / z;
     gl_Position = vec4(u, 1.0 - 2.0 * v, 0.0, 1.0);
 
     // A narrow focal plane keeps the central crests sharp. Spread the light
     // over a wider point sprite as it moves out of focus in either direction.
     float nearBlur = smoothstep(0.55, 1.03, depth);
     float farBlur = 1.0 - smoothstep(0.19, 0.37, depth);
-    float blur = 22.0 * nearBlur + 5.5 * farBlur;
+    // Keep the near water in focus across the longer portrait foreground.
+    float portrait = smoothstep(0.0, 0.70, 1.0 - heightScale);
+    float blur = mix(22.0, 6.0, portrait) * nearBlur + mix(5.5, 3.5, portrait) * farBlur;
     float size = 1.9 + 2.0 * grain.y + 1.8 * depth;
-    front = smoothstep(0.015, 0.12, lift / viewport.y) * weight;
+    front = smoothstep(0.015, 0.12, lift / waterHeight) * weight;
     float current = smoothstep(0.07, 0.75, length(flow.zw / viewport));
     float foam = smoothstep(0.5, 8.0, tapLift);
     float glow = 0.16 * current + 0.24 * front + 1.1 * foam;
@@ -175,6 +181,7 @@ const vertexSource = `
     // Keep individual glints visible as the current carries them through troughs.
     power += (0.12 * current + 0.13 * front) * spark;
     power += foam * spark * (0.45 + 0.7 * glint);
+    power *= 1.0 + portrait * smoothstep(0.35, 0.83, depth);
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= (1.0 - 0.48 * farBlur) * smoothstep(0.19, 0.215, depth);
     power *= 1.0 - smoothstep(0.55, 0.58, abs(flow.x - 0.5));
@@ -299,6 +306,8 @@ function createWebGL(canvas, currentSpeed) {
       gl.uniform2f(uniform("viewport"), width, height);
       gl.uniform1f(uniform("scale"), scale * layout.size);
       gl.uniform1f(uniform("span"), span);
+      gl.uniform1f(uniform("heightScale"), layout.heightScale);
+      gl.uniform1f(uniform("layers"), layout.layers);
       if (current?.state.length !== points.length) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
@@ -364,7 +373,7 @@ function createWebGL(canvas, currentSpeed) {
 }
 
 // A still, layered point field for devices without hardware acceleration.
-function drawFallback(canvas, points, span, scale, light, waves) {
+function drawFallback(canvas, points, span, scale, light, waves, layout) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width, height } = canvas;
@@ -378,8 +387,9 @@ function drawFallback(canvas, points, span, scale, light, waves) {
   const amplitude = layer => waves[layer * 4 + 3];
   for (let i = 0; i < points.length; i += 4) {
     const x = points[i] * span;
-    const z = points[i + 1];
-    const depth = 0.59 / z;
+    const distance = points[i + 1];
+    const depth = 0.59 / distance;
+    const z = distance + layout.layers * (0.48 - depth);
     const bend = amplitude(4) * Math.sin(phase(4, x, z));
     const swell = Math.sin(phase(0, x, z) + bend);
     const fold = Math.sin(phase(1, x, z) + 1.18 * swell);
@@ -389,13 +399,14 @@ function drawFallback(canvas, points, span, scale, light, waves) {
     const blur = Math.max(0, depth - 0.54, 0.36 - depth) * 12;
     ctx.globalAlpha = (0.45 + 2 * h) * points[i + 3] / (1 + blur * blur);
     ctx.beginPath();
-    ctx.arc(width * (0.5 + 0.5 * points[i] / z), height * (0.04 + (0.59 - h) / z),
+    ctx.arc(width * (0.5 + 0.5 * points[i] / distance), height * (0.04 + (0.59 - h * layout.heightScale) / distance),
       (0.5 + 0.65 * points[i + 3] + blur) * scale, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
-export default function createWave(host) {
+export default function createWave(inline) {
+  let host = inline;
   const seed = Math.floor(Math.random() * 4294967296);
   const sample = createWavePattern();
   let pattern = sample(0);
@@ -405,7 +416,7 @@ export default function createWave(host) {
   function resize() {
     const { clientWidth: width, clientHeight: height } = host;
     const small = width <= 740;
-    layout = particleLayout(width, height, small);
+    layout = particleLayout(width, height, small, host !== inline);
     if (compact !== small) {
       compact = small;
       points = generatePoints(layout, seed);
@@ -424,7 +435,7 @@ export default function createWave(host) {
       renderer.draw(pattern, offset, light, pointer);
     } else if (lastTheme !== light) {
       const coverage = Math.sqrt(layout.count / (points.length / 4));
-      drawFallback(canvas, points, span, scale * layout.size * coverage, light, pattern);
+      drawFallback(canvas, points, span, scale * layout.size * coverage, light, pattern, layout);
     }
     lastTheme = light;
   }

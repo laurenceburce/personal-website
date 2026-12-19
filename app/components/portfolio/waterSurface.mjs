@@ -1,3 +1,4 @@
+import { strokeRadius } from "./particleLayout.mjs";
 import createWaveFronts from "./waveFronts.mjs";
 
 // Linear shallow water on a staggered grid. Heights live at cell centres,
@@ -14,7 +15,8 @@ function interpolate(values, i, cols, x, y) {
 }
 
 export default function createWaterSurface(width, height, current = 0, span = 1, previous) {
-  const cell = Math.max(8, width / 148, height / 84);
+  // Fit the long axis to the longer side, including portrait screens.
+  const cell = Math.max(8, Math.max(width, height) / 148, Math.min(width, height) / 84);
   const cols = Math.ceil(width / cell) + 2 * BORDER + 1;
   const rows = Math.ceil(height / cell) + 2 * BORDER + 1;
   const field = () => new Float32Array(cols * rows);
@@ -32,7 +34,6 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   const depth = Math.min(116, height * 0.24);
   const pressure = speed * speed / depth * STEP / cell;
   const continuity = depth * STEP / cell;
-  const spread = Math.min(72, Math.max(38, width * 0.048));
   const drift = width * current / (2 * 0.59 * span);
   // Widen the ripple across the water, keeping its depth and timing intact.
   const rippleWidth = Math.min(1.65, 1.25 + Math.max(0, width - 740) / 3000);
@@ -121,8 +122,10 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
       }
       const scale = Math.min(1.25, Math.max(0.68, tap.depth / 0.5));
       tap.cx = (tap.u - 0.5) * width + drift * tap.depth * tap.age;
-      tap.radius = (12 + 82 * tap.age) * scale;
-      tap.band = (13 + 3 * tap.age) * scale;
+      // A small contact opens into the same travelling ripple.
+      const opening = Math.min(1, tap.age / 0.35);
+      tap.radius = (6 + 6 * opening + 82 * tap.age) * scale;
+      tap.band = (8 + 5 * opening + 3 * tap.age) * scale;
       tap.amplitude = 16 * scale * (1 - tap.age / RIPPLE_SECONDS) ** 1.6;
     }
   }
@@ -154,9 +157,8 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     }
   }
 
-  function push(x, y, dx, dy, pressed, samples) {
+  function push(x, y, dx, dy, pressed, scale, samples) {
     const distance = Math.hypot(dx, dy);
-    const scale = spread * (pressed ? 1.35 : 1);
     const cx = BORDER + x / cell, cy = BORDER + y / cell;
     const radius = 2.6 * scale / cell;
     const turn = 1.25 * distance / (scale * samples);
@@ -250,6 +252,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     if (!steps) return rippling;
     remainder -= steps * STEP;
     const dx = pendingX / steps, dy = pendingY / steps;
+    const spread = Math.max(1.4 * cell, strokeRadius(width, pointer.pressed) * 0.6);
     const samples = Math.min(16, Math.max(1, Math.ceil(Math.hypot(dx, dy) / spread)));
     pendingX = pendingY = 0;
     let peak;
@@ -259,7 +262,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
         for (let i = 0; i < samples; i++) {
           const back = steps + i / samples;
           const y = pointer.y - back * dy;
-          push(pointer.x - back * dx, surfaceY(y, scroll), dx, dy, pointer.radius > 165, samples);
+          push(pointer.x - back * dx, surfaceY(y, scroll), dx, dy, pointer.pressed, spread, samples);
         }
       }
       peak = propagate();
