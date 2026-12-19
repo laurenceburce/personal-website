@@ -1,3 +1,5 @@
+import createWaveFronts from "./waveFronts.mjs";
+
 // Linear shallow water on a staggered grid. Heights live at cell centres,
 // velocities on the right and bottom faces. Distances are in CSS pixels.
 const STEP = 1 / 60;
@@ -15,7 +17,8 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   const rows = Math.ceil(height / cell) + 2 * BORDER + 1;
   const field = () => new Float32Array(cols * rows);
   const lift = field(), vx = field(), vy = field(), damping = field();
-  const centreX = field(), centreY = field();
+  const centreX = field(), centreY = field(), elevation = field();
+  const waves = createWaveFronts(width, height, previous);
   // Keep the amount of mixing in the moving water after pressure settles.
   // The grid also seeds new particles when the layout changes density.
   const shiftX = field(), shiftY = field(), mixing = field();
@@ -29,7 +32,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   const spread = Math.min(72, Math.max(38, width * 0.048));
   const drift = width * current / (2 * 0.59 * span);
   let modified = Boolean(previous?.modified && previous.width && previous.height && width && height);
-  let pendingX = 0, pendingY = 0, remainder = 0, active = false;
+  let pendingX = 0, pendingY = 0, remainder = 0, active = waves.fronts.length > 0;
 
   // Absorb outgoing waves beyond the edges of the canvas.
   for (let j = 0; j < rows; j++) {
@@ -48,6 +51,13 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
       }
     }
   }
+
+  function project() {
+    // Keep travelling crests out of the dissipative pressure integrator.
+    elevation.set(lift);
+    waves.project(cell, BORDER, cols, rows, elevation, centreX, centreY, mixing);
+  }
+  if (active) project();
 
   // Each row moves at the same projected speed as its particles. Keep
   // sub-cell travel separately: repeated interpolation would diffuse a changed
@@ -167,6 +177,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
       transport(pointer.dt);
       return false;
     }
+    waves.advance(pointer, scroll);
     if (pointer.active) {
       pendingX += pointer.dx;
       pendingY += pointer.dy;
@@ -195,10 +206,11 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     }
     // Pointer strength controls input cadence only. Allow waves to run until
     // the water itself is still, even after the cursor has left the page.
-    if (!pointer.active && peak < 0.05) {
+    project();
+    if (!pointer.active && !waves.fronts.length && peak < 0.05) {
       active = false;
       remainder = 0;
-      for (const values of [vx, vy, centreX, centreY, lift]) values.fill(0);
+      for (const values of [vx, vy, centreX, centreY, lift, elevation]) values.fill(0);
     }
     return true;
   }
@@ -216,12 +228,12 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     reading.x = includeShift ? readMaterial(shiftX, j, u, b) : 0;
     reading.y = includeShift ? readMaterial(shiftY, j, u, b) : 0;
     reading.turn = readMaterial(mixing, j, u, b);
-    reading.lift = interpolate(lift, k, cols, a, b);
+    reading.lift = interpolate(elevation, k, cols, a, b);
     return reading;
   }
 
   return {
-    advance, sample, width, height, lift, cols, cell, offset: (BORDER + 0.5) * cell,
+    advance, sample, width, height, fronts: waves.fronts, lift, cols, cell, offset: (BORDER + 0.5) * cell,
     get active() { return active; },
     get modified() { return modified; }
   };

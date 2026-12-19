@@ -58,10 +58,13 @@ export default function createParticleFlow(points, current = 0, span = 1) {
     pressure?.update(dt);
     const reach = Math.min(radius * 0.74, width * 0.22);
     const pressed = radius > 165;
-    const speed = Math.min(distance / dt, width * 1.5) * (pressed ? 1.16 : 1);
-    const depthSpeed = (pressed ? 620 : 500) * distance / (distance + 420 * dt);
-    const spreadSpeed = 195 * speed / (speed + 130);
     const tx = distance ? dx / distance : 0, ty = distance ? dy / distance : 0;
+    // Limit the speed along the stroke as a whole. Clipping just its depth
+    // component would make a diagonal swipe drift away from the crest.
+    const cursorSpeed = dt ? Math.min(distance / dt, width * 1.5) * (pressed ? 1.16 : 1) : 0;
+    const depthSpeed = distance ? (pressed ? 620 : 500) * distance / (distance + 420 * dt) : 0;
+    const speed = ty ? Math.min(cursorSpeed, depthSpeed / Math.abs(ty)) : cursorSpeed;
+    const spreadSpeed = 195 * Math.min(260, cursorSpeed) / (cursorSpeed + 130);
 
     moving = false;
     for (let i = 0; i < state.length; i += 4) {
@@ -69,9 +72,6 @@ export default function createParticleFlow(points, current = 0, span = 1) {
       const oldX = state[i + 2], oldY = state[i + 3];
       let vx = oldX, vy = oldY;
       const waterSpeed = drift * depth;
-      // Exposed foam has more inertia than submerged points. Every point
-      // responds to the stroke, with no fixed division into two populations.
-      const exposure = Math.min(1, Math.max(0, points[i + 2] * 1.6 + 0.5));
       if (distance) {
         // Evaluate the stroke at mid-step, sweeping its length on fast flicks.
         const px = u * width - x + (oldX + waterSpeed * width) * dt * 0.5;
@@ -80,18 +80,16 @@ export default function createParticleFlow(points, current = 0, span = 1) {
         const rx = (px + t * dx) / reach, ry = (py + t * dy) / reach;
         const edge = 1 - rx * rx - ry * ry;
         if (edge > 0) {
-          // Roll the sides of the jet around the cursor. Limit the tangential
-          // impulse so it can deflect the flow without reversing the stroke.
+          // All the foam in the same patch takes the same impulse.
           const side = tx * ry - ty * rx;
-          const curl = 4 * side / (1 + 3 * (rx * rx + ry * ry));
-          const mobility = 0.1 + 0.9 * exposure;
-          const coupling = 1 - Math.exp(-distance * edge * edge * mobility / 22);
+          const curl = 1.25 * side / (1 + 3 * (rx * rx + ry * ry));
+          const coupling = 1 - Math.exp(-distance * edge * edge / 22);
           // Water displaced by the leading edge escapes sideways. Reversing
           // the stroke reverses both the normal and the side, so this part of
           // the momentum keeps carrying the two flanks apart.
           const split = spreadSpeed * side * Math.min(2, 14 * Math.abs(side)) * edge * edge;
-          vx += (((tx - ry * curl) * speed - ty * split) * mobility - vx) * coupling;
-          vy += (((ty + rx * curl) * depthSpeed + tx * split) * mobility - vy) * coupling;
+          vx += ((tx - ry * curl) * speed - ty * split - vx) * coupling;
+          vy += (ty * speed + rx * curl * depthSpeed + tx * split - vy) * coupling;
         }
       }
 
@@ -110,26 +108,23 @@ export default function createParticleFlow(points, current = 0, span = 1) {
         // At the horizon the same current covers less screen space. Taper
         // its projected motion so successive pushes cannot empty the back row.
         const perspective = Math.min(1, Math.max(0, (depth - 0.19) / 0.18));
-        const shear = (local.vx * local.vx + local.vy * local.vy) * (1 - exposure);
-        const entrainment = perspective / Math.sqrt(1 + shear / (120 * 120) + (vx * vx + vy * vy) / (210 * 210));
-        // Each speck has a stable response to turbulent flow. Tying this to
-        // the particle avoids changing direction every time the cursor turns.
-        const eddy = (points[i + 3] - 0.5) * Math.min(0.88, local.turn * 0.24);
-        dxWater = (local.vx - eddy * local.vy) * entrainment * dt / width;
-        dyWater = (local.vy + eddy * local.vx) * entrainment * perspective * dt / height;
+        const entrainment = perspective / Math.sqrt(1 + (vx * vx + vy * vy) / (210 * 210));
+        dxWater = local.vx * entrainment * dt / width;
+        dyWater = local.vy * entrainment * perspective * dt / height;
       } else {
         surface[i + 2] = 0;
       }
       if (vx || vy) {
-        // Drag only acts on velocity relative to the current.
-        const dragX = 1.05 + 3 * (1 - exposure);
-        const dragY = 1.8 + 2 * (1 - exposure);
-        const decayX = Math.exp(-dragX * dt), decayY = Math.exp(-dragY * dt);
-        dxWater += (oldX + vx) * 0.5 * (1 - decayX) / (width * dragX);
-        dyWater += (oldY + vy) * 0.5 * (1 - decayY) / (height * dragY);
-        const coasting = vx * vx + vy * vy > 6.25;
-        state[i + 2] = coasting ? vx * decayX : 0;
-        state[i + 3] = coasting ? vy * decayY : 0;
+        // Apply one drag factor to the velocity vector so it keeps its heading.
+        const speed2 = vx * vx + vy * vy;
+        const drag = 1.05 + 0.75 * vy * vy / speed2;
+        const decay = Math.exp(-drag * dt);
+        const step = 0.5 * (1 - decay) / drag;
+        dxWater += (oldX + vx) * step / width;
+        dyWater += (oldY + vy) * step / height;
+        const coasting = speed2 > 6.25;
+        state[i + 2] = coasting ? vx * decay : 0;
+        state[i + 3] = coasting ? vy * decay : 0;
         moving ||= coasting;
       }
       if (pressure) {
@@ -142,6 +137,8 @@ export default function createParticleFlow(points, current = 0, span = 1) {
       state[i] = wrap(nextX, -0.08, 1.16);
       state[i + 1] = wrap(nextY, 0.19, 0.92);
       if (nextX < -0.08 || nextX >= 1.08 || nextY < 0.19 || nextY >= 1.11) {
+        // Incoming water at the opposite edge has no outgoing momentum.
+        state[i + 2] = state[i + 3] = 0;
         surface.fill(0, i, i + 4);
       } else {
         surface[i] += dxWater * width;

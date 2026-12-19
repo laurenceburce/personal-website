@@ -1,11 +1,10 @@
+import { particleLayout } from "./particleLayout.mjs";
 import createParticleFlow from "./particleFlow.mjs";
 import createWaterSurface from "./waterSurface.mjs";
 import createWavePattern from "./wavePattern.mjs";
 
 // Reuse this visit's scatter when switching between compact and wide layouts.
-function generatePoints(compact, seed) {
-  const rows = compact ? 96 : 144;
-  const columns = compact ? 228 : 512;
+function generatePoints({ rows, columns }, seed) {
   const points = new Float32Array(rows * columns * 4);
   function random() {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -22,6 +21,15 @@ function generatePoints(compact, seed) {
       points[p++] = z * (1 + (random() - 0.5) * 0.016);
       points[p++] = random() - 0.5;
       points[p++] = random();
+    }
+  }
+  // A partial draw must still cover the whole water, including the foreground.
+  for (let i = points.length - 4; i > 0; i -= 4) {
+    const j = Math.floor(random() * (i / 4 + 1)) * 4;
+    for (let k = 0; k < 4; k++) {
+      const tmp = points[i + k];
+      points[i + k] = points[j + k];
+      points[j + k] = tmp;
     }
   }
   return points;
@@ -42,6 +50,7 @@ const vertexSource = `
   uniform float scale, span, light;
   uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
   uniform vec2 viewport;
+  uniform vec3 scatter; // parcel spacing and sample index
   uniform float scroll;
 
   // Each corner of a triangular lattice contributes a local, slowly turning
@@ -71,9 +80,19 @@ const vertexSource = `
   }
 
   void main() {
-    float depth = flow.y;
+    vec2 position = flow.xy;
+    vec2 grain = particle.zw;
+    if (scatter.z > 0.0) {
+      // Stable offsets and glints for each additional sample of this parcel.
+      vec4 seed = fract(grain.xyxy * vec4(71.29, 63.15, 93.73, 45.91)
+                      + scatter.z * vec4(0.19, 0.43, 0.63, 0.87));
+      seed = fract((seed + dot(seed, seed.wxyz + 17.43)) * seed.zwxy);
+      position += (seed.xy - 0.5) * scatter.xy;
+      grain = seed.zw - vec2(0.5, 0.0);
+    }
+    float depth = position.y;
     float z = 0.59 / depth;
-    float u = 2.0 * flow.x - 1.0;
+    float u = 2.0 * position.x - 1.0;
     // The offset belongs to this particle. Reconstruct its material point
     // before evaluating the swell, so passing through a crest can't stamp
     // that same ridge and its highlights onto a new set of particles.
@@ -81,24 +100,26 @@ const vertexSource = `
     float sourceZ = 0.59 / clamp(depth - shift.y, 0.19, 1.11);
     vec2 point = vec2((u - 2.0 * shift.x) * span * sourceZ, sourceZ);
     float turn = waves[4].z;
-    // Both the stirred patch and the foam carried out of it lose coherence.
-    float broken = 1.0 - exp(-surface.w - 0.016 * length(surface.xy));
+    // Where a stroke forms a new crest, the shared elevation takes over
+    // from the ambient swell, including its orbit and reflected light.
+    float front = smoothstep(0.01, 0.10, abs(surface.z) / viewport.y);
+    float broken = 1.0 - (1.0 - front) * exp(-surface.w - 0.012 * length(surface.xy));
     vec3 mainWave = swell(waves[0], point, turn);
     vec3 fold = swell(waves[1], point + mainWave.xy, turn * 1.6);
     // As a crest breaks, release its orbital motion and let short waves
     // cross the displaced water independently of the original swell.
     vec2 water = vec2(u * span * z, z);
     vec3 ripple = swell(waves[2], water + (1.0 - broken) * fold.xy, turn * 2.3);
-    ripple *= 1.0 + 1.25 * broken;
+    ripple *= 1.0 - 0.75 * front;
     vec3 detail = swell(waves[3], water, turn * 3.1);
-    vec2 orbit = (0.7 * mainWave.xy + 0.42 * fold.xy) * (1.0 - 0.8 * broken)
+    vec2 orbit = (0.7 * mainWave.xy + 0.42 * fold.xy) * (1.0 - 0.96 * broken)
                + 0.24 * ripple.xy;
-    float height = (mainWave.z + fold.z) * (1.0 - 0.54 * broken)
-                 + ripple.z + detail.z + 0.014 * particle.z;
+    float height = (mainWave.z + fold.z) * (1.0 - 0.94 * broken)
+                 + ripple.z + detail.z + 0.014 * grain.x;
     u = (u * z + orbit.x / span) / (z + orbit.y);
     z += orbit.y;
     float lift = surface.z;
-    float limit = min(72.0, viewport.y * 0.17);
+    float limit = viewport.y * 0.20;
     lift *= limit * inversesqrt(limit * limit + lift * lift);
     float weight = smoothstep(0.19, 0.34, depth) * (1.0 - smoothstep(0.78, 1.08, depth));
     height += lift * z / viewport.y * weight;
@@ -110,24 +131,24 @@ const vertexSource = `
     float nearBlur = smoothstep(0.55, 1.03, depth);
     float farBlur = 1.0 - smoothstep(0.19, 0.37, depth);
     float blur = 22.0 * nearBlur + 5.5 * farBlur;
-    float size = 1.9 + 2.0 * particle.w + 1.8 * depth;
-    float front = smoothstep(3.0, 39.0, lift) * weight;
+    float size = 1.9 + 2.0 * grain.y + 1.8 * depth;
+    front = smoothstep(0.015, 0.12, lift / viewport.y) * weight;
     float current = smoothstep(0.07, 0.75, length(flow.zw / viewport));
     float glow = 0.16 * current + 0.24 * front;
     gl_PointSize = (size + blur + glow) * scale;
     float crest = smoothstep(-0.10, 0.135, height);
-    float spark = 0.18 + 0.82 * particle.w * particle.w;
+    float spark = 0.18 + 0.82 * grain.y * grain.y;
     // Break up reflected light with the local slopes and small-scale chop.
     float chop = swell(waves[5], water + ripple.xy, turn * 4.0).z;
-    float glint = smoothstep(-0.95, 0.85, (1.0 - 0.8 * broken) * (7.0 * mainWave.y + 10.0 * fold.y)
+    float glint = smoothstep(-0.95, 0.85, (1.0 - 0.96 * broken) * (7.0 * mainWave.y + 10.0 * fold.y)
                            + 16.0 * ripple.y + 31.0 * detail.y + 0.65 * chop);
     float power = spark * (0.35 + 0.9 * crest) * (0.28 + 1.68 * glint * glint);
     // Keep individual glints visible as the current carries them through troughs.
-    power += 0.2 * current * spark * spark;
+    power += (0.12 * current + 0.13 * front) * spark;
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= (1.0 - 0.48 * farBlur) * smoothstep(0.19, 0.215, depth);
     power *= 1.0 - smoothstep(0.55, 0.58, abs(flow.x - 0.5));
-    power *= 1.0 + 0.5 * glow + 0.42 * front;
+    power *= 1.0 + 0.5 * glow + 0.20 * front;
     vec3 cyan = mix(vec3(0.025, 0.38, 0.82), vec3(0.14, 0.98, 1.0), crest);
     vec3 teal = mix(vec3(0.06, 0.33, 0.60), vec3(0.0, 0.60, 0.65), crest);
     tint = vec4(mix(cyan, teal, light), power);
@@ -175,6 +196,7 @@ function createWebGL(canvas, currentSpeed) {
   const waves = uniform("waves[0]");
   const scroll = uniform("scroll");
   const light = uniform("light");
+  const scatter = uniform("scatter");
   let water;
   function attribute(name, size) {
     const buffer = gl.createBuffer();
@@ -189,9 +211,10 @@ function createWebGL(canvas, currentSpeed) {
   const surfaceBuffer = attribute("surface", 4);
   gl.enable(gl.BLEND);
   let current;
-  let width, height;
+  let width, height, layout;
   return {
-    resize(points, scale, span) {
+    resize(points, scale, span, nextLayout) {
+      layout = nextLayout;
       gl.viewport(0, 0, canvas.width, canvas.height);
       width = canvas.clientWidth;
       height = canvas.clientHeight;
@@ -199,7 +222,7 @@ function createWebGL(canvas, currentSpeed) {
         water = createWaterSurface(width, height, currentSpeed, span, water);
       }
       gl.uniform2f(uniform("viewport"), width, height);
-      gl.uniform1f(uniform("scale"), scale);
+      gl.uniform1f(uniform("scale"), scale * layout.size);
       gl.uniform1f(uniform("span"), span);
       if (current?.state.length !== points.length) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -227,7 +250,11 @@ function createWebGL(canvas, currentSpeed) {
       gl.uniform1f(scroll, offset);
       gl.uniform1f(light, isLight ? 1 : 0);
       gl.blendFunc(gl.ONE, isLight ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
-      gl.drawArrays(gl.POINTS, 0, current.state.length / 4);
+      const parcels = current.state.length / 4;
+      for (let start = 0; start < layout.count; start += parcels) {
+        gl.uniform3f(scatter, 1.16 / layout.columns, 0.92 / layout.rows, start / parcels);
+        gl.drawArrays(gl.POINTS, 0, Math.min(parcels, layout.count - start));
+      }
     },
     dispose() {
       gl.deleteBuffer(surfaceBuffer);
@@ -276,18 +303,20 @@ export default function createWave(host) {
   let pattern = sample(0);
   let canvas = document.createElement("canvas");
   let renderer = createWebGL(canvas, sample.current);
-  let points, scale, span, compact, lastTheme;
+  let points, scale, span, compact, layout, lastTheme;
   function resize() {
     const { clientWidth: width, clientHeight: height } = host;
-    if (compact !== (width <= 740)) {
-      compact = width <= 740;
-      points = generatePoints(compact, seed);
+    const small = width <= 740;
+    layout = particleLayout(width, height, small);
+    if (compact !== small) {
+      compact = small;
+      points = generatePoints(layout, seed);
     }
     scale = Math.min(window.devicePixelRatio, 2, 2400 / width);
     span = compact ? 0.62 : 1;
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
-    renderer?.resize(points, scale, span);
+    renderer?.resize(points, scale, span, layout);
     lastTheme = undefined;
   }
   function draw(t, offset, light, pointer) {
@@ -295,7 +324,10 @@ export default function createWave(host) {
     if (renderer) {
       pattern = sample(t);
       renderer.draw(pattern, offset, light, pointer);
-    } else if (lastTheme !== light) drawFallback(canvas, points, span, scale, light, pattern);
+    } else if (lastTheme !== light) {
+      const coverage = Math.sqrt(layout.count / (points.length / 4));
+      drawFallback(canvas, points, span, scale * layout.size * coverage, light, pattern);
+    }
     lastTheme = light;
   }
   function fallback() {

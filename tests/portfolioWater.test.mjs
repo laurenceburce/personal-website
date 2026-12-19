@@ -1,3 +1,4 @@
+import { particleLayout } from "../app/components/portfolio/particleLayout.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import createParticleFlow from "../app/components/portfolio/particleFlow.mjs";
@@ -373,4 +374,71 @@ test("neighbouring water fills the wake after repeated swipes through the same s
   for (let i = 0; i < 30; i++) step(670, 0);
   assert.ok(count() > released && count() > initial * 0.75);
   assert.ok(flow.state.every(Number.isFinite) && flow.surface.every(Number.isFinite));
+});
+
+test("drawing density scales with water area without an unbounded simulation", () => {
+  let last = 0;
+  for (const [width, height] of [[1080, 400], [1920, 720], [2560, 850], [3840, 900]]) {
+    const { rows, columns, count, size } = particleLayout(width, height, false);
+    assert.ok(count >= last && count <= rows * columns * 4);
+    assert.ok(Math.abs(count * size * size / (width * height) - 0.18) < 0.001);
+    if (width === 1920) assert.ok(count > 2 * last);
+    last = count;
+  }
+  assert.ok(particleLayout(430, 530, true).count > particleLayout(360, 340, true).count);
+});
+
+test("a short push carries a crest to the far edge against the current, then exits", () => {
+  for (const [width, height, dir] of [[390, 450, 1], [1920, 720, -1]]) {
+    const water = createWaterSurface(width, height, -dir * 0.096);
+    const start = dir > 0 ? 0.12 : 0.88;
+    const y = height * 0.54;
+    const dx = dir * width * 0.15 / 24;
+    for (let i = 1; i <= 24; i++) water.advance(pointer(width * start + dx * i, { dx, y }));
+    const idle = pointer(0, { active: false, y });
+    const peak = () => {
+      let max = 0, distance = 0;
+      for (let i = 0; i <= 100; i++) {
+        const x = width * (dir > 0 ? i : 100 - i) / 100;
+        const lift = water.sample(x, y).lift;
+        if (lift > max) { max = lift; distance = i; }
+      }
+      return { distance, max };
+    };
+    let last = 0;
+    for (let i = 0; i < 200 && last < 96; i++) {
+      water.advance(idle);
+      if (i % 3 !== 0) continue;
+      const { distance, max } = peak();
+      assert.ok(distance >= last - 1 && max > height * 0.06);
+      last = distance;
+    }
+    assert.ok(last >= 96);
+    for (let i = 0; i < 90; i++) water.advance(idle);
+    assert.ok(peak().max < height * 0.01);
+  }
+});
+
+test("brightness and scatter do not change a parcel's response to a diagonal stroke", () => {
+  const flow = createParticleFlow([0, 1, -0.5, 0, 0, 1, 0.5, 1]);
+  flow.advance(pointer(512, { y: 324, dx: 24, dy: 18 }), 1000, 500);
+  assert.ok(flow.state[2] > 0 && Math.abs(flow.state[3] / flow.state[2] - 0.75) < 0.001);
+  for (let i = 0; i < 45; i++) flow.advance(pointer(0, { active: false }), 1000, 500);
+  assert.deepEqual(flow.state.slice(0, 4), flow.state.slice(4));
+  assert.deepEqual(flow.surface.slice(0, 4), flow.surface.slice(4));
+});
+
+test("a moving crest survives a resize and keeps its normalized heading", () => {
+  const water = createWaterSurface(980, 480);
+  for (let i = 1; i <= 12; i++) water.advance(pointer(200 + i * 6, { y: 200 + i * 2, dx: 6, dy: 2 }));
+  const idle = pointer(0, { active: false });
+  for (let i = 0; i < 10; i++) water.advance(idle);
+  const resized = createWaterSurface(1960, 720, 0, 1, water);
+  for (let i = 0; i < 24; i++) {
+    water.advance(idle);
+    resized.advance(idle);
+  }
+  const [a] = water.fronts, [b] = resized.fronts;
+  assert.ok(Math.abs(b.x - 2 * a.x) < 0.01 && Math.abs(b.y - 1.5 * a.y) < 0.01);
+  assert.ok(resized.sample(b.x, b.y).lift > 30);
 });
