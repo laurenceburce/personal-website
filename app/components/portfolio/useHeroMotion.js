@@ -30,23 +30,31 @@ export default function useHeroMotion(theme) {
     let frame = 0, last = 0, elapsed = 0;
     let targetX = 0, targetY = 0, x = 0, y = 0;
     let height = 1, amplitude = 1;
-    const pointer = { x: 0, y: 0, radius: 165, active: false, strength: 0, dt: 0 };
+    const pointer = { x: 0, y: 0, dx: 0, dy: 0, radius: 165, active: false, strength: 0, dt: 0 };
     let input = null;
 
     function updatePointer(dt) {
       pointer.dt = dt;
       pointer.active = false;
-      if (input) {
-        // Keep a stationary pointer aligned as the page scrolls underneath.
+      pointer.dx = pointer.dy = 0;
+      if (input && dt) {
+        // Measure the stroke in client coordinates. Scrolling or resizing the
+        // field under a stationary mouse shouldn't send particles flying.
         const rect = field.getBoundingClientRect();
         const u = input.x - rect.left, v = input.y - rect.top;
-        if (u >= 0 && u <= rect.width && v >= 0 && v <= rect.height) {
+        const dx = input.x - input.lastX, dy = input.y - input.lastY;
+        if (u >= 0 && u <= rect.width && v >= 0 && v <= rect.height && (dx || dy || input.pressed)) {
           pointer.active = true;
           pointer.x = u;
           pointer.y = v;
-          pointer.radius = input.radius;
+          pointer.dx = dx;
+          pointer.dy = dy;
+          pointer.radius = input.pressed ? 205 : 165;
           pointer.strength += (1 - pointer.strength) * (1 - Math.exp(-dt * 7));
         }
+        input.lastX = input.x;
+        input.lastY = input.y;
+        if (input.released) input = null;
       }
       if (!pointer.active && pointer.strength) {
         pointer.strength *= Math.exp(-dt * 3);
@@ -74,8 +82,8 @@ export default function useHeroMotion(theme) {
       });
       lede.style.translate = still ? "" : `${shift * a * 0.36}px ${(rise + 3 * y) * a * 0.42}px`;
       role.style.translate = still ? "" : `${shift * a * 0.62}px ${(rise + 4 * y) * a * 0.68}px`;
-      // Elapsed time pauses in reduced motion so the current waves stay in place.
-      wave.draw(elapsed, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light, pointer);
+      // Only scroll moves the camera. Mouse movement drives the water directly.
+      wave.draw(elapsed, scroll * 0.13 * a, light, pointer);
       notifyMagnifier("hero");
     }
 
@@ -106,19 +114,29 @@ export default function useHeroMotion(theme) {
         reset();
         return;
       }
-      input = { x: event.clientX, y: event.clientY, radius: event.buttons ? 205 : 165 };
+      if (!input || input.released || input.id !== event.pointerId) {
+        input = { id: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+      }
+      input.x = event.clientX;
+      input.y = event.clientY;
+      input.pressed = Boolean(event.buttons);
       if (event.pointerType === "touch") return;
       targetX = 2 * event.clientX / window.innerWidth - 1;
       targetY = 2 * event.clientY / window.innerHeight - 1;
     }
-    function reset() { targetX = targetY = 0; input = null; }
+    function reset() {
+      targetX = targetY = 0;
+      if (input) input.released = true;
+    }
     function release(event) {
-      if (event.pointerType === "mouse") input = null;
-      else reset();
+      // Let the next frame consume any movement just before release.
+      if (event.pointerType !== "mouse") reset();
+      else if (input) input.pressed = false;
     }
     function changeMotion(event) {
       still = event.matches || embedded;
       reset();
+      input = null;
       x = y = 0;
       pointer.strength = 0;
       refresh();
@@ -135,7 +153,7 @@ export default function useHeroMotion(theme) {
     // Section anchors leave the last strip of the hero behind the fixed header.
     const view = new IntersectionObserver(([entry]) => {
       visible = entry.intersectionRatio >= 0.15;
-      if (!visible) { reset(); pointer.strength = 0; }
+      if (!visible) { reset(); input = null; pointer.strength = 0; }
       refresh();
     }, { threshold: 0.15 });
     view.observe(section);

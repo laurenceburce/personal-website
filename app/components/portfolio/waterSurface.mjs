@@ -13,7 +13,7 @@ export default function createWaterSurface(width, height) {
   const damping = new Float32Array(lift.length);
   const spread = Math.min(44, Math.max(27, width * 0.034));
   const acceleration = (SPEED / cell) ** 2 * STEP;
-  let x = 0, y = 0, remainder = 0, active = false, tracking = false;
+  let pendingX = 0, pendingY = 0, remainder = 0, active = false;
 
   // Absorb waves outside the view instead of reflecting them off the screen.
   for (let j = 0; j < rows; j++) {
@@ -24,7 +24,7 @@ export default function createWaterSurface(width, height) {
     }
   }
 
-  function push(dx, dy, pressure) {
+  function push(x, y, dx, dy, pressure) {
     // A stroke displaces water ahead of the hand and draws it down behind.
     // A resting hand leaves only a shallow depression.
     const distance = Math.hypot(dx, dy);
@@ -32,7 +32,7 @@ export default function createWaterSurface(width, height) {
     const cx = BORDER + (x + lead * dx) / cell;
     const cy = BORDER + (y + lead * dy) / cell;
     const radius = 3 * spread / cell;
-    const force = pressure * 25 * Math.min(1, 1100 * STEP / Math.max(distance, 0.01));
+    const force = pressure * 29 * Math.min(1, 1100 * STEP / Math.max(distance, 0.01));
     const x0 = Math.max(1, Math.floor(cx - radius)), x1 = Math.min(cols - 2, cx + radius);
     const y0 = Math.max(1, Math.floor(cy - radius)), y1 = Math.min(rows - 2, cy + radius);
     for (let j = y0; j <= y1; j++) {
@@ -61,28 +61,31 @@ export default function createWaterSurface(width, height) {
       if (active) {
         lift.fill(0);
         velocity.fill(0);
-        remainder = 0;
-        active = tracking = false;
+        pendingX = pendingY = remainder = 0;
+        active = false;
       }
       return false;
     }
     active = true;
-    if (pointer.active && (!tracking || Math.hypot(pointer.x - x, pointer.y - y) > width * 0.45)) {
-      x = pointer.x;
-      y = pointer.y;
+    if (pointer.active) {
+      pendingX += pointer.dx;
+      pendingY += pointer.dy;
     }
-    tracking = pointer.active;
     remainder += Math.min(pointer.dt, 0.09);
     let steps = Math.floor(remainder / STEP + 1e-8);
     if (!steps) return false;
     remainder -= steps * STEP;
     // Sweep along the stroke, including the samples between rendered frames.
-    const dx = (pointer.x - x) / steps, dy = (pointer.y - y) / steps;
+    const dx = pendingX / steps, dy = pendingY / steps;
+    const samples = Math.min(16, Math.max(1, Math.ceil(Math.hypot(dx, dy) / spread)));
+    const pressure = (pointer.radius > 165 ? 1.3 : 1) / samples;
+    pendingX = pendingY = 0;
     while (steps-- > 0) {
-      if (tracking) {
-        x += dx;
-        y += dy;
-        push(dx, dy, pointer.radius > 165 ? 1.3 : 1);
+      if (pointer.active || dx || dy) {
+        for (let i = 0; i < samples; i++) {
+          const back = steps + i / samples;
+          push(pointer.x - back * dx, pointer.y - back * dy, dx, dy, pressure);
+        }
       }
       propagate();
     }

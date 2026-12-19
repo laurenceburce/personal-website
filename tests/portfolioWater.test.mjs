@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import createParticleFlow from "../app/components/portfolio/particleFlow.mjs";
 import createWaterSurface from "../app/components/portfolio/waterSurface.mjs";
 import createWavePattern from "../app/components/portfolio/wavePattern.mjs";
 
@@ -29,14 +30,76 @@ test("new wave shapes blend in continuously after the initial targets are reache
 });
 
 const pointer = (x, overrides) => ({
-  active: true, strength: 1, radius: 165, x, y: 175, dt: 1 / 60, ...overrides
+  active: true, strength: 1, radius: 165, x, y: 175, dx: 0, dy: 0, dt: 1 / 60, ...overrides
+});
+
+// A mobile point at the center of a 1000 × 500 surface, plus one out of reach.
+function particleSweep(dx, dy, fps = 60) {
+  const flow = createParticleFlow([0, 1, 0.49, 1, -0.9, 1, 0.49, 1]);
+  for (let frame = 1; frame <= fps / 2; frame++) {
+    const t = frame / fps - 0.5;
+    flow.advance(pointer(500 + dx * t, {
+      y: 315 + dy * t, dx: dx / fps, dy: dy / fps, dt: 1 / fps
+    }), 1000, 500);
+  }
+  return flow;
+}
+
+test("particles coast along the stroke and keep their new position after the wake fades", () => {
+  for (const [dx, dy] of [[420, 0], [-420, 0], [0, 320], [0, -320], [320, -240]]) {
+    const flow = particleSweep(dx, dy);
+    const projected = () => (flow.state[0] - 0.5) * 1000 * dx + (flow.state[1] - 0.59) * 500 * dy;
+    const release = projected();
+    assert.ok(release > 0);
+    const resting = pointer(500, { y: 315, active: false, strength: 0 });
+    for (let i = 0; i < 300; i++) {
+      const before = projected();
+      flow.advance(resting, 1000, 500);
+      assert.ok(projected() >= before);
+    }
+    assert.ok(projected() > release + 40 * Math.hypot(dx, dy));
+    assert.equal(flow.advance(resting, 1000, 500), false);
+    assert.equal(flow.state[4], Math.fround(0.05));
+  }
+});
+
+test("strokes cover gaps between samples, respond to speed, and can redirect a current", () => {
+  const flow = particleSweep(600, 0);
+  assert.ok(flow.state[2] > particleSweep(120, 0).state[2]);
+  const x = flow.state[0] * 1000;
+  flow.advance(pointer(x - 170, { y: 315, dx: -340 }), 1000, 500);
+  assert.ok(flow.state[2] < 0);
+  assert.ok(flow.state[0] * 1000 < x);
+  assert.equal(flow.state[3], 0);
+});
+
+test("particle momentum is consistent across frame rates", () => {
+  const reference = particleSweep(420, 0);
+  for (const fps of [30, 120]) {
+    const sample = particleSweep(420, 0, fps);
+    assert.ok(Math.abs(sample.state[0] - reference.state[0]) * 1000 < 5);
+    assert.ok(Math.abs(sample.state[2] - reference.state[2]) < 10);
+  }
+});
+
+test("a stationary pointer adds no impulse and a paused frame preserves momentum", () => {
+  const flow = createParticleFlow([0, 1, 0.49, 1]);
+  const still = pointer(500, { y: 315, radius: 205 });
+  assert.equal(flow.advance(still, 1000, 500), false);
+  flow.advance({ ...still, dx: 40 }, 1000, 500);
+  const paused = flow.state.slice();
+  assert.equal(flow.advance({ ...still, dt: 0 }, 1000, 500), false);
+  assert.deepEqual(flow.state, paused);
+  flow.advance(still, 1000, 500);
+  assert.ok(flow.state[0] > paused[0]);
+  assert.ok(flow.state[2] > 0 && flow.state[2] < paused[2]);
 });
 
 function sweep(fps, direction = 1) {
   const water = createWaterSurface(1280, 434);
   for (let frame = 0; frame <= fps; frame++) {
     const x = 600 + direction * 360 * (frame / fps - 1);
-    water.advance(pointer(x, { dt: 1 / fps }));
+    water.advance(pointer(x, { dt: 1 / fps, dx: frame ? direction * 360 / fps : 0 }));
   }
   return water;
 }
