@@ -19,7 +19,7 @@ function generatePoints(compact, seed) {
     const offset = random();
     for (let i = 0; i < columns; i++) {
       points[p++] = ((i + offset + random() - 0.5) / columns - 0.5) * 2.32 * z;
-      points[p++] = z * (1 + (random() - 0.5) * 0.006);
+      points[p++] = z * (1 + (random() - 0.5) * 0.016);
       points[p++] = random() - 0.5;
       points[p++] = random();
     }
@@ -31,76 +31,69 @@ const vertexSource = `
 #if __VERSION__ >= 300
   in vec4 particle;
   in vec4 flow;
-  in vec3 material;
+  in vec3 surface;
   out vec4 tint;
 #else
   attribute vec4 particle;
   attribute vec4 flow;
-  attribute vec3 material;
+  attribute vec3 surface;
   varying vec4 tint;
 #endif
-  uniform float scale, span, light, wake;
+  uniform float scale, span, light;
   uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
   uniform vec2 viewport;
   uniform float scroll;
-  uniform sampler2D water;
-  uniform vec4 waterGrid;
 
-  float waterHeight(vec2 surface) {
-    if (wake == 0.0) return 0.0;
-    vec2 uv = surface * waterGrid.xy + waterGrid.zw;
-#if __VERSION__ >= 300
-    vec2 packedHeight = texture(water, uv).rg;
-#else
-    vec2 packedHeight = texture2D(water, uv).ra;
-#endif
-    // The two channels interpolate together, retaining subpixel precision.
-    return (dot(packedHeight, vec2(65280.0, 255.0)) - 32768.0) / 128.0;
+  // Each corner of a triangular lattice contributes a local, slowly turning
+  // slope. Compact support lets neighbouring peaks split and merge as they
+  // travel. The first two components are the analytic slope, the last is lift.
+  vec3 slope(vec2 cell, vec2 delta, float turn) {
+    vec3 hash = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    hash += dot(hash, hash.yzx + 33.33);
+    vec2 seed = fract((hash.xx + hash.yz) * hash.zy);
+    float angle = 6.283185 * seed.x + turn * (2.0 * seed.y - 1.0);
+    vec2 g = vec2(cos(angle), sin(angle));
+    float w = max(0.5 - dot(delta, delta), 0.0);
+    float h = dot(g, delta);
+    return 130.0 * w * w * w * vec3((w * g - 8.0 * delta * h) * 0.13, w * h);
   }
 
-  float phase(vec4 wave, vec2 position) {
-    return dot(wave.xy, position) + wave.z;
-  }
-
-  // Horizontal orbit, elevation and light all belong to the same parcel.
-  vec4 surfaceAt(vec2 point) {
-    float bend = waves[4].w * sin(phase(waves[4], point));
-    float swellPhase = phase(waves[0], point) + bend;
-    float swell = sin(swellPhase);
-    float foldPhase = phase(waves[1], point) + 1.18 * swell;
-    float fold = sin(foldPhase);
-    float ripplePhase = phase(waves[2], point) + 1.5 * fold;
-    float ripple = sin(ripplePhase);
-    float height = waves[0].w * swell + waves[1].w * fold + waves[2].w * ripple
-                 + waves[3].w * sin(phase(waves[3], point) + 2.7 * swell);
-    // Gerstner displacement along each wave direction. The quarter-cycle
-    // offset makes points roll forward at crests and spread out in troughs.
-    vec2 orbit = 0.80 * waves[0].w * normalize(waves[0].xy) * cos(swellPhase)
-               + 0.46 * waves[1].w * normalize(waves[1].xy) * cos(foldPhase)
-               + 0.23 * waves[2].w * normalize(waves[2].xy) * cos(ripplePhase);
-    float band = 0.5 + 0.5 * cos(phase(waves[5], point) + 1.2 * swell + 0.6 * fold);
-    return vec4(orbit, height, band);
+  vec3 swell(vec4 wave, vec2 point, float turn) {
+    vec2 p = 0.19 * (wave.xy * point + vec2(wave.z, 0.0));
+    vec2 cell = floor(p + (p.x + p.y) * 0.3660254);
+    vec2 delta = p - cell + (cell.x + cell.y) * 0.2113249;
+    vec2 middle = delta.x > delta.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec3 sampleWave = slope(cell, delta, turn)
+                    + slope(cell + middle, delta - middle + 0.2113249, turn)
+                    + slope(cell + 1.0, delta - 0.5773503, turn);
+    sampleWave.xy *= sign(wave.xy);
+    return sampleWave * wave.w;
   }
 
   void main() {
     float depth = flow.y;
     float z = 0.59 / depth;
     float u = 2.0 * flow.x - 1.0;
-    vec4 parcel = surfaceAt(vec2(u * z * span, z));
-    if (material.z > 0.0) {
-      // Carry the original surface shape through a push. Blend elevations,
-      // never coordinates, as the parcel mixes into the surrounding water.
-      parcel = mix(parcel, surfaceAt(material.xy), smoothstep(0.0, 1.0, material.z));
-    }
-    vec2 orbit = parcel.xy;
-    float height = parcel.z + 0.008 * particle.z;
-    float forward = z + orbit.y;
-    u = (u * z + orbit.x / span) / forward;
-    z = forward;
-    // Sample in the undisturbed water, so the front travels across ridges
-    // without chasing the particles it has already pushed up.
-    vec2 surface = vec2(0.5 * u + 0.5, 0.04 + (0.59 + scroll - 0.38 * height) / z);
-    float lift = waterHeight(surface * viewport);
+    // Trace the deformed surface back through the shared fluid displacement.
+    // Both the silhouette and the light move with the displaced water.
+    vec2 shift = surface.xy / viewport;
+    // Perspective magnifies depth changes at the horizon. Limit the strain
+    // there so a series of strokes cannot pull distant water over the camera.
+    shift.x *= inversesqrt(1.0 + 32.0 * shift.x * shift.x);
+    float reach = depth * 0.13;
+    shift.y *= reach * inversesqrt(reach * reach + shift.y * shift.y);
+    float sourceZ = 0.59 / (depth - shift.y);
+    vec2 point = vec2((u - 2.0 * shift.x) * span * sourceZ, sourceZ);
+    float turn = waves[4].z;
+    vec3 mainWave = swell(waves[0], point, turn);
+    vec3 fold = swell(waves[1], point + mainWave.xy, turn * 1.6);
+    vec3 ripple = swell(waves[2], point + fold.xy, turn * 2.3);
+    vec3 detail = swell(waves[3], point, turn * 3.1);
+    vec2 orbit = 0.7 * mainWave.xy + 0.42 * fold.xy + 0.24 * ripple.xy;
+    float height = mainWave.z + fold.z + ripple.z + detail.z + 0.014 * particle.z;
+    u = (u * z + orbit.x / span) / (z + orbit.y);
+    z += orbit.y;
+    float lift = surface.z;
     float limit = min(72.0, viewport.y * 0.17);
     lift *= limit * inversesqrt(limit * limit + lift * lift);
     float weight = smoothstep(0.19, 0.34, depth) * (1.0 - smoothstep(0.78, 1.08, depth));
@@ -116,18 +109,21 @@ const vertexSource = `
     float size = 1.9 + 2.0 * particle.w + 1.8 * depth;
     float front = smoothstep(3.0, 39.0, lift) * weight;
     float current = smoothstep(0.07, 0.75, length(flow.zw / viewport));
-    float glow = current * (0.48 + 0.28 * particle.w) + 0.28 * front;
-    gl_PointSize = (size + blur + 1.5 * glow) * scale;
+    float glow = 0.16 * current + 0.24 * front;
+    gl_PointSize = (size + blur + glow) * scale;
     float crest = smoothstep(-0.10, 0.135, height);
     float spark = 0.18 + 0.82 * particle.w * particle.w;
-    float band = parcel.w;
-    float power = spark * (0.32 + 0.87 * crest) * (0.18 + waves[5].w * band * band);
+    // Break up reflected light with the local slopes and small-scale chop.
+    float chop = swell(waves[5], point + ripple.xy, turn * 4.0).z;
+    float glint = smoothstep(-0.95, 0.85, 7.0 * mainWave.y + 10.0 * fold.y
+                           + 16.0 * ripple.y + 31.0 * detail.y + 0.65 * chop);
+    float power = spark * (0.35 + 0.9 * crest) * (0.28 + 1.68 * glint * glint);
     // Keep individual glints visible as the current carries them through troughs.
-    power += 0.48 * current * spark * spark;
+    power += 0.2 * current * spark * spark;
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= (1.0 - 0.48 * farBlur) * smoothstep(0.19, 0.215, depth);
     power *= 1.0 - smoothstep(0.55, 0.58, abs(flow.x - 0.5));
-    power *= 1.0 + 0.6 * glow + 0.85 * front;
+    power *= 1.0 + 0.5 * glow + 0.42 * front;
     vec3 cyan = mix(vec3(0.025, 0.38, 0.82), vec3(0.14, 0.98, 1.0), crest);
     vec3 teal = mix(vec3(0.06, 0.33, 0.60), vec3(0.0, 0.60, 0.65), crest);
     tint = vec4(mix(cyan, teal, light), power);
@@ -150,41 +146,6 @@ const fragmentSource = `
     color = vec4(tint.rgb * alpha, alpha);
   }
 `;
-
-function waterTexture(gl, webgl2) {
-  const texture = gl.createTexture();
-  const format = webgl2 ? gl.RG : gl.LUMINANCE_ALPHA;
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  let surface, data;
-  return {
-    resize(width, height, grid) {
-      surface = createWaterSurface(width, height);
-      const { cols, rows, cell, offset } = surface;
-      data = new Uint8Array(cols * rows * 2);
-      // A frame can render before the first simulation step after resizing.
-      for (let i = 0; i < data.length; i += 2) data[i] = 128;
-      gl.texImage2D(gl.TEXTURE_2D, 0, webgl2 ? gl.RG8 : format, cols, rows, 0, format, gl.UNSIGNED_BYTE, data);
-      gl.uniform4fv(grid, [1 / (cols * cell), 1 / (rows * cell), offset / (cols * cell), offset / (rows * cell)]);
-    },
-    update(pointer) {
-      if (!surface.advance(pointer)) return;
-      const { cols, rows, lift } = surface;
-      // Split signed height into bytes for linear filtering on both WebGL versions.
-      for (let i = 0; i < lift.length; i++) {
-        const value = Math.min(65535, Math.max(0, Math.round(lift[i] * 128) + 32768));
-        data[2 * i] = value >> 8;
-        data[2 * i + 1] = value & 255;
-      }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, format, gl.UNSIGNED_BYTE, data);
-    },
-    dispose() { gl.deleteTexture(texture); }
-  };
-}
 
 function createWebGL(canvas, currentSpeed) {
   // Keep the last frame visible after a resize when reduced motion stops drawing.
@@ -209,10 +170,8 @@ function createWebGL(canvas, currentSpeed) {
   const uniform = name => gl.getUniformLocation(program, name);
   const waves = uniform("waves[0]");
   const scroll = uniform("scroll");
-  const wake = uniform("wake");
   const light = uniform("light");
-  const water = waterTexture(gl, webgl2);
-  const waterGrid = uniform("waterGrid");
+  let water;
   function attribute(name, size) {
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -223,7 +182,7 @@ function createWebGL(canvas, currentSpeed) {
   }
   const buffer = attribute("particle", 4);
   const flowBuffer = attribute("flow", 4);
-  const materialBuffer = attribute("material", 3);
+  const surfaceBuffer = attribute("surface", 3);
   gl.enable(gl.BLEND);
   let current;
   let width, height;
@@ -232,7 +191,7 @@ function createWebGL(canvas, currentSpeed) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       width = canvas.clientWidth;
       height = canvas.clientHeight;
-      water.resize(width, height, waterGrid);
+      water = createWaterSurface(width, height, currentSpeed, span);
       gl.uniform2f(uniform("viewport"), width, height);
       gl.uniform1f(uniform("scale"), scale);
       gl.uniform1f(uniform("span"), span);
@@ -242,31 +201,29 @@ function createWebGL(canvas, currentSpeed) {
         current = createParticleFlow(points, currentSpeed, span);
         gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, current.state, gl.DYNAMIC_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, materialBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, current.material, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, surfaceBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, current.surface, gl.DYNAMIC_DRAW);
       }
     },
     draw(pattern, offset, isLight, pointer) {
-      water.update(pointer);
-      if (current.advance(pointer, width, height, offset)) {
+      water.advance(pointer, offset);
+      if (current.advance(pointer, width, height, offset, water)) {
         gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.state);
-        if (current.materialChanged) {
-          gl.bindBuffer(gl.ARRAY_BUFFER, materialBuffer);
-          gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.material);
+        if (current.surfaceChanged) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, surfaceBuffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.surface);
         }
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform4fv(waves, pattern);
       gl.uniform1f(scroll, offset);
-      gl.uniform1f(wake, pointer.strength);
       gl.uniform1f(light, isLight ? 1 : 0);
       gl.blendFunc(gl.ONE, isLight ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
       gl.drawArrays(gl.POINTS, 0, current.state.length / 4);
     },
     dispose() {
-      water.dispose();
-      gl.deleteBuffer(materialBuffer);
+      gl.deleteBuffer(surfaceBuffer);
       gl.deleteBuffer(flowBuffer);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);

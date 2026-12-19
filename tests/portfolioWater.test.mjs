@@ -77,20 +77,15 @@ test("a stroke pushes both flanks forward and deflects them in opposite depth di
   assert.ok(flow.state[10] > 0 && flow.state[14] > 0);
 });
 
-test("a pushed parcel carries its own swell, then rejoins the current at its new position", () => {
+test("a pushed parcel coasts, then rejoins the current at its new position", () => {
   const flow = createParticleFlow([0, 1, 0.4, 1], -0.096);
   flow.advance(pointer(525, { dx: 50, y: 315 }), 1000, 500);
   const idle = pointer(525, { active: false });
   for (let i = 0; i < 6; i++) flow.advance(idle, 1000, 500);
   assert.ok(flow.state[0] > 0.6);
-  assert.ok(flow.materialChanged);
-  assert.ok(flow.material[2] > 0.95);
-  assert.ok(Math.abs(flow.material[0] - (-0.096 * 7 / 60)) < 0.00001);
 
   for (let i = 0; i < 480; i++) flow.advance(idle, 1000, 500);
   assert.equal(flow.state[2], 0);
-  assert.equal(flow.material[2], 0);
-  assert.equal(flow.materialChanged, false);
   const x = flow.state[0];
   flow.advance(idle, 1000, 500);
   assert.ok(Math.abs(flow.state[0] - x + 0.096 / 120) < 0.00001);
@@ -100,12 +95,15 @@ test("a half-width swipe can carry a surface particle across the screen against 
   for (const width of [390, 1440, 2560]) {
     for (const direction of [-1, 1]) {
       const flow = createParticleFlow([-0.8 * direction, 1, 0.34, 1], -direction * 0.096);
+      const water = createWaterSurface(width, 500, -direction * 0.096);
       // Starting 10% from one edge, sweep for half a second and then let go.
       let position = 0.1;
       for (let frame = 1; frame <= 100 && position < 0.9; frame++) {
         const active = frame <= 30;
         const x = width * (0.5 + direction * (Math.min(frame, 30) / 60 - 0.43));
-        flow.advance(pointer(x, { active, y: 315, dx: active ? direction * width / 60 : 0 }), width, 500);
+        const input = pointer(x, { active, y: 315, dx: active ? direction * width / 60 : 0 });
+        water.advance(input);
+        flow.advance(input, width, 500, 0, water);
         const next = 0.5 + direction * (flow.state[0] - 0.5);
         // A wrap at the starting edge must never count as crossing the screen.
         assert.ok(next >= position && next - position < 0.04);
@@ -210,8 +208,39 @@ test("a stroke forms a local crest that travels in the direction of the stroke",
       const x = (i % water.cols + 0.5) * water.cell - water.offset;
       if ((x - 600) * direction > 360) assert.ok(Math.abs(water.lift[i]) < 0.01);
     }
-    for (let i = 0; i < 180; i++) water.advance(pointer(600, { active: false }));
+    for (let i = 0; i < 300; i++) water.advance(pointer(600, { active: false, strength: 0 }));
     assert.ok(water.lift.every(value => Math.abs(value) < 0.2));
+  }
+});
+
+test("water carries a stroke into an untouched swell after the pointer leaves", () => {
+  for (const direction of [-1, 1]) {
+    const width = 1280, height = 434;
+    const water = createWaterSurface(width, height);
+    // Place a particle 240px past the end of the stroke, beyond the brush.
+    const x = 600 + direction * 240;
+    const z = 0.59 / (175 / height - 0.04);
+    const flow = createParticleFlow([(2 * x / width - 1) * z, z, 0, 1]);
+    function step(input) {
+      water.advance(input);
+      flow.advance(input, width, height, 0, water);
+    }
+    for (let i = 1; i <= 60; i++) {
+      step(pointer(600 + direction * 6 * (i - 60), { dx: direction * 6 }));
+    }
+    const travelled = () => direction * (flow.state[0] * width - x);
+    assert.ok(Math.abs(travelled()) < 0.01);
+    assert.ok(Math.abs(flow.surface[2]) < 0.01);
+
+    const idle = pointer(600, { active: false, strength: 0 });
+    for (let i = 0; i < 42; i++) step(idle);
+    assert.equal(flow.state[2], 0); // no direct cursor impulse
+    assert.ok(travelled() > 6);
+    assert.ok(flow.surface[2] > 10); // the crest has reached the particle
+    for (let i = 0; i < 108; i++) step(idle);
+    assert.ok(travelled() > 15);
+    assert.ok(direction * flow.surface[0] > 8); // the surrounding swell has moved
+    assert.ok(Math.abs(flow.surface[2]) < 2);
   }
 });
 
@@ -224,12 +253,16 @@ test("a fixed simulation step keeps motion consistent across frame rates", () =>
   }
 });
 
-test("holding the pointer creates a shallow depression and resetting clears all motion", () => {
+test("holding the pointer creates a shallow depression and pausing preserves the surface", () => {
   const water = createWaterSurface(390, 448);
   for (let i = 0; i < 90; i++) water.advance(pointer(200, { radius: 205 }));
   assert.ok(water.lift.some(v => v < -2));
   assert.ok(water.lift.every(v => Math.abs(v) < 25));
-  water.advance(pointer(200, { active: false, strength: 0, dt: 0 }));
+  const paused = water.lift.slice();
+  const idle = pointer(200, { active: false, strength: 0 });
+  assert.equal(water.advance({ ...idle, dt: 0 }), false);
+  assert.deepEqual(water.lift, paused);
+  for (let i = 0; i < 1200 && water.active; i++) water.advance(idle);
   assert.ok(water.lift.every(v => v === 0));
-  assert.equal(water.advance(pointer(0, { active: false, strength: 0 })), false);
+  assert.equal(water.advance(idle), false);
 });
