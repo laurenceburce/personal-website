@@ -312,3 +312,65 @@ test("opposite swipes through the same water continue to change its shape", () =
   for (let x = 550; x >= 200; x -= 10) water.advance(pointer(x, { dx: -10 }));
   assert.ok(water.sample(380, 175).turn > first + 1);
 });
+
+test("short vertical reversals split a crest and carry its particles apart after release", () => {
+  const width = 980, height = 760, x = width / 2, y = height * 0.63;
+  const offsets = [-25, 25];
+  for (const fps of [30, 60, 120]) {
+    const water = createWaterSurface(width, height);
+    const flow = createParticleFlow(offsets.flatMap(offset => [2 * offset / width, 1, 0.46, 0.5]));
+    let previous = 0;
+    const step = (offset, active) => {
+      const input = pointer(x, { y: y + offset, dy: offset - previous, dt: 1 / fps, active });
+      water.advance(input);
+      flow.advance(input, width, height, 0, water);
+      previous = offset;
+    };
+    // Two small up-and-down cycles that end exactly where they started.
+    for (let i = 1; i <= 2 * fps / 3; i++) step(12 * Math.sin(6 * Math.PI * i / fps), true);
+    const spread = () => width * (flow.state[4] - flow.state[0]);
+    const released = spread();
+    assert.ok(released > 80);
+    assert.ok(flow.state[2] < 0 && flow.state[6] > 0);
+    for (let i = 0; i < fps / 2; i++) step(0, false);
+    assert.ok(spread() > released + 25);
+    // The renderer must sample each parcel's own part of the original
+    // crest, including the distance it coasted beyond the shared current.
+    for (const [i, offset] of offsets.entries()) {
+      const source = (flow.state[i * 4] - 0.5) * width - flow.surface[i * 4];
+      assert.ok(Math.abs(source - offset) < 0.01);
+    }
+  }
+});
+
+test("neighbouring water fills the wake after repeated swipes through the same strip", () => {
+  const width = 740, height = 420, points = [];
+  for (let row = 0; row < 70; row++) {
+    const z = 0.59 / (0.19 + 0.92 * (row + 0.5) / 70);
+    for (let i = 0; i < 140; i++) {
+      points.push(((i + 0.5) / 140 - 0.5) * 2.32 * z, z, i % 2 ? -0.2 : 0.34, row % 5 / 5);
+    }
+  }
+  const flow = createParticleFlow(points);
+  const water = createWaterSurface(width, height);
+  function step(x, dx) {
+    const input = pointer(x, { dx, y: height * 0.53, active: Boolean(dx), dt: 1 / 30 });
+    water.advance(input);
+    flow.advance(input, width, height, 0, water);
+  }
+  function count() {
+    let total = 0;
+    for (let i = 0; i < flow.state.length; i += 4) {
+      if (Math.abs(flow.state[i] - 0.5) < 0.22 && Math.abs(flow.state[i + 1] - 0.49) < 0.07) total++;
+    }
+    return total;
+  }
+  const initial = count();
+  for (let swipe = 0; swipe < 6; swipe++) {
+    for (let i = 1; i <= 15; i++) step(70 + 40 * i, 40);
+  }
+  const released = count();
+  for (let i = 0; i < 30; i++) step(670, 0);
+  assert.ok(count() > released && count() > initial * 0.75);
+  assert.ok(flow.state.every(Number.isFinite) && flow.surface.every(Number.isFinite));
+});

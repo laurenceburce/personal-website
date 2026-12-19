@@ -35,7 +35,7 @@ export default function createWavePattern(random = Math.random) {
     layer(6.8, -5.3, 0.045),              // crossing wave
     layer(11, 11, 0.022),                 // ripples
     layer(23, -19, 0.008, 0.10),          // fine detail
-    layer(0, 3.9, 0.48, 0.18, -0.34),     // turn local slopes
+    layer(0, 3.9, 0.48, 0.18, -0.54),     // turn local slopes
     layer(18, 61, 1.2, 0.18)              // wind chop
   ];
   const values = new Float32Array(layers.length * 4);

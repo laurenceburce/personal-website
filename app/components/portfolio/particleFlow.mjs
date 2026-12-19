@@ -1,3 +1,5 @@
+import createParticlePressure from "./particlePressure.mjs";
+
 const CAMERA_HEIGHT = 0.59;
 
 function wrap(value, start, size) {
@@ -6,7 +8,8 @@ function wrap(value, start, size) {
 
 export default function createParticleFlow(points, current = 0, span = 1) {
   // State holds surface coordinates and velocity relative to the moving water.
-  // Each particle samples the shared water for surface deformation and lift.
+  // Track the displacement of each parcel separately from the shared pressure.
+  // Its original piece of the swell travels with it, even when it leaves a jet.
   const state = new Float32Array(points.length);
   const surface = new Float32Array(points.length);
   const drift = current / (2 * CAMERA_HEIGHT * span);
@@ -15,6 +18,7 @@ export default function createParticleFlow(points, current = 0, span = 1) {
     state[i + 1] = CAMERA_HEIGHT / points[i + 1];
   }
   let moving = false, disturbed = false, surfaceChanged = false, lastWater;
+  let pressure;
 
   function advance(pointer, width, height, scroll = 0, water) {
     const { dt, dx, dy, x, y, radius } = pointer;
@@ -23,11 +27,18 @@ export default function createParticleFlow(points, current = 0, span = 1) {
     if (!width || !height || (!dt && !resized)) return false;
     if (!current && !distance && !moving && !water?.active && !disturbed && !resized) return false;
 
+    const reseed = resized && !lastWater && !dt;
+    if (resized && lastWater) {
+      for (let i = 0; i < surface.length; i += 4) {
+        surface[i] *= width / lastWater.width;
+        surface[i + 1] *= height / lastWater.height;
+      }
+    }
     lastWater = water;
     const sampleSurface = Boolean(water?.active || resized);
-    surfaceChanged = disturbed || sampleSurface;
+    surfaceChanged = disturbed || sampleSurface || moving || distance > 0;
     disturbed = sampleSurface;
-    if (surfaceChanged && !disturbed) {
+    if (surfaceChanged && !disturbed && !moving && !distance) {
       // Calm particles travel with their modified swell. Only pressure stops.
       for (let i = 2; i < surface.length; i += 4) surface[i] = 0;
     }
@@ -43,10 +54,13 @@ export default function createParticleFlow(points, current = 0, span = 1) {
       return true;
     }
 
-    const reach = radius * 0.74;
+    if (pressure === undefined) pressure = createParticlePressure(state, width, height);
+    pressure?.update(dt);
+    const reach = Math.min(radius * 0.74, width * 0.22);
     const pressed = radius > 165;
     const speed = Math.min(distance / dt, width * 1.5) * (pressed ? 1.16 : 1);
     const depthSpeed = (pressed ? 620 : 500) * distance / (distance + 420 * dt);
+    const spreadSpeed = 195 * speed / (speed + 130);
     const tx = distance ? dx / distance : 0, ty = distance ? dy / distance : 0;
 
     moving = false;
@@ -68,11 +82,16 @@ export default function createParticleFlow(points, current = 0, span = 1) {
         if (edge > 0) {
           // Roll the sides of the jet around the cursor. Limit the tangential
           // impulse so it can deflect the flow without reversing the stroke.
-          const curl = 4 * (tx * ry - ty * rx) / (1 + 3 * (rx * rx + ry * ry));
+          const side = tx * ry - ty * rx;
+          const curl = 4 * side / (1 + 3 * (rx * rx + ry * ry));
           const mobility = 0.1 + 0.9 * exposure;
           const coupling = 1 - Math.exp(-distance * edge * edge * mobility / 22);
-          vx += ((tx - ry * curl) * speed * mobility - vx) * coupling;
-          vy += ((ty + rx * curl) * depthSpeed * mobility - vy) * coupling;
+          // Water displaced by the leading edge escapes sideways. Reversing
+          // the stroke reverses both the normal and the side, so this part of
+          // the momentum keeps carrying the two flanks apart.
+          const split = spreadSpeed * side * Math.min(2, 14 * Math.abs(side)) * edge * edge;
+          vx += (((tx - ry * curl) * speed - ty * split) * mobility - vx) * coupling;
+          vy += (((ty + rx * curl) * depthSpeed + tx * split) * mobility - vy) * coupling;
         }
       }
 
@@ -80,9 +99,12 @@ export default function createParticleFlow(points, current = 0, span = 1) {
       // cursor never touched. Foam can coast faster than the underlying flow.
       let dxWater = 0, dyWater = 0;
       if (disturbed) {
-        const local = water.sample(u * width, (0.04 + depth) * height);
-        surface[i] = local.x;
-        surface[i + 1] = local.y;
+        const local = water.sample(u * width, (0.04 + depth) * height, reseed);
+        // Only a new scatter after a layout change needs the grid's estimate.
+        if (reseed) {
+          surface[i] = local.x;
+          surface[i + 1] = local.y;
+        }
         surface[i + 2] = local.lift;
         surface[i + 3] = local.turn;
         // At the horizon the same current covers less screen space. Taper
@@ -90,32 +112,41 @@ export default function createParticleFlow(points, current = 0, span = 1) {
         const perspective = Math.min(1, Math.max(0, (depth - 0.19) / 0.18));
         const shear = (local.vx * local.vx + local.vy * local.vy) * (1 - exposure);
         const entrainment = perspective / Math.sqrt(1 + shear / (120 * 120) + (vx * vx + vy * vy) / (210 * 210));
-        // Foam rolls across a stirred current. Vary the deflection with the
-        // changing local slope to avoid sweeping every particle onto one line.
-        const eddy = local.turn ? Math.sin(73 * points[i + 3] + local.turn) * Math.min(0.55, local.turn * 0.12) : 0;
+        // Each speck has a stable response to turbulent flow. Tying this to
+        // the particle avoids changing direction every time the cursor turns.
+        const eddy = (points[i + 3] - 0.5) * Math.min(0.88, local.turn * 0.24);
         dxWater = (local.vx - eddy * local.vy) * entrainment * dt / width;
         dyWater = (local.vy + eddy * local.vx) * entrainment * perspective * dt / height;
+      } else {
+        surface[i + 2] = 0;
       }
-      if (!vx && !vy) {
-        state[i] = wrap(u + waterSpeed * dt + dxWater, -0.08, 1.16);
-        state[i + 1] = wrap(depth + dyWater, 0.19, 0.92);
-        continue;
+      if (vx || vy) {
+        // Drag only acts on velocity relative to the current.
+        const dragX = 1.05 + 3 * (1 - exposure);
+        const dragY = 1.8 + 2 * (1 - exposure);
+        const decayX = Math.exp(-dragX * dt), decayY = Math.exp(-dragY * dt);
+        dxWater += (oldX + vx) * 0.5 * (1 - decayX) / (width * dragX);
+        dyWater += (oldY + vy) * 0.5 * (1 - decayY) / (height * dragY);
+        const coasting = vx * vx + vy * vy > 6.25;
+        state[i + 2] = coasting ? vx * decayX : 0;
+        state[i + 3] = coasting ? vy * decayY : 0;
+        moving ||= coasting;
       }
-
-      // Only the induced velocity dissipates. There is no force pulling a
-      // parcel back to its previous coordinates or locking in a second current.
-      const dragX = 1.05 + 3 * (1 - exposure);
-      const dragY = 1.8 + 2 * (1 - exposure);
-      const decayX = Math.exp(-dragX * dt), decayY = Math.exp(-dragY * dt);
-      const du = (oldX + vx) * 0.5 * (1 - decayX) / (width * dragX);
-      const dv = (oldY + vy) * 0.5 * (1 - decayY) / (height * dragY);
-      state[i] = wrap(u + waterSpeed * dt + dxWater + du, -0.08, 1.16);
-      state[i + 1] = wrap(depth + dyWater + dv, 0.19, 0.92);
-      const coasting = vx * vx + vy * vy > 6.25;
-      state[i + 2] = coasting ? vx * decayX : 0;
-      state[i + 3] = coasting ? vy * decayY : 0;
-
-      moving ||= coasting;
+      if (pressure) {
+        const shift = pressure.sample(u, depth);
+        dxWater += shift.x;
+        dyWater += shift.y;
+      }
+      const nextX = u + waterSpeed * dt + dxWater;
+      const nextY = depth + dyWater;
+      state[i] = wrap(nextX, -0.08, 1.16);
+      state[i + 1] = wrap(nextY, 0.19, 0.92);
+      if (nextX < -0.08 || nextX >= 1.08 || nextY < 0.19 || nextY >= 1.11) {
+        surface.fill(0, i, i + 4);
+      } else {
+        surface[i] += dxWater * width;
+        surface[i + 1] += dyWater * height;
+      }
     }
     return true;
   }

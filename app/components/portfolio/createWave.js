@@ -51,9 +51,7 @@ const vertexSource = `
     vec3 hash = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
     hash += dot(hash, hash.yzx + 33.33);
     vec2 seed = fract((hash.xx + hash.yz) * hash.zy);
-    // The last component of the particle's surface state is the accumulated
-    // change of gradient direction at this part of the moving wave.
-    float angle = 6.283185 * seed.x + turn * (2.0 * seed.y - 1.0) + surface.w;
+    float angle = 6.283185 * seed.x + turn * (2.0 * seed.y - 1.0);
     vec2 g = vec2(cos(angle), sin(angle));
     float w = max(0.5 - dot(delta, delta), 0.0);
     float h = dot(g, delta);
@@ -76,23 +74,27 @@ const vertexSource = `
     float depth = flow.y;
     float z = 0.59 / depth;
     float u = 2.0 * flow.x - 1.0;
-    // Trace the deformed surface back through the shared fluid displacement.
-    // Both the silhouette and the light move with the displaced water.
+    // The offset belongs to this particle. Reconstruct its material point
+    // before evaluating the swell, so passing through a crest can't stamp
+    // that same ridge and its highlights onto a new set of particles.
     vec2 shift = surface.xy / viewport;
-    // Perspective magnifies depth changes at the horizon. Limit the strain
-    // there so a series of strokes cannot pull distant water over the camera.
-    shift.x *= inversesqrt(1.0 + 32.0 * shift.x * shift.x);
-    float reach = depth * 0.13;
-    shift.y *= reach * inversesqrt(reach * reach + shift.y * shift.y);
-    float sourceZ = 0.59 / (depth - shift.y);
+    float sourceZ = 0.59 / clamp(depth - shift.y, 0.19, 1.11);
     vec2 point = vec2((u - 2.0 * shift.x) * span * sourceZ, sourceZ);
     float turn = waves[4].z;
+    // Both the stirred patch and the foam carried out of it lose coherence.
+    float broken = 1.0 - exp(-surface.w - 0.016 * length(surface.xy));
     vec3 mainWave = swell(waves[0], point, turn);
     vec3 fold = swell(waves[1], point + mainWave.xy, turn * 1.6);
-    vec3 ripple = swell(waves[2], point + fold.xy, turn * 2.3);
-    vec3 detail = swell(waves[3], point, turn * 3.1);
-    vec2 orbit = 0.7 * mainWave.xy + 0.42 * fold.xy + 0.24 * ripple.xy;
-    float height = mainWave.z + fold.z + ripple.z + detail.z + 0.014 * particle.z;
+    // As a crest breaks, release its orbital motion and let short waves
+    // cross the displaced water independently of the original swell.
+    vec2 water = vec2(u * span * z, z);
+    vec3 ripple = swell(waves[2], water + (1.0 - broken) * fold.xy, turn * 2.3);
+    ripple *= 1.0 + 1.25 * broken;
+    vec3 detail = swell(waves[3], water, turn * 3.1);
+    vec2 orbit = (0.7 * mainWave.xy + 0.42 * fold.xy) * (1.0 - 0.8 * broken)
+               + 0.24 * ripple.xy;
+    float height = (mainWave.z + fold.z) * (1.0 - 0.54 * broken)
+                 + ripple.z + detail.z + 0.014 * particle.z;
     u = (u * z + orbit.x / span) / (z + orbit.y);
     z += orbit.y;
     float lift = surface.z;
@@ -116,8 +118,8 @@ const vertexSource = `
     float crest = smoothstep(-0.10, 0.135, height);
     float spark = 0.18 + 0.82 * particle.w * particle.w;
     // Break up reflected light with the local slopes and small-scale chop.
-    float chop = swell(waves[5], point + ripple.xy, turn * 4.0).z;
-    float glint = smoothstep(-0.95, 0.85, 7.0 * mainWave.y + 10.0 * fold.y
+    float chop = swell(waves[5], water + ripple.xy, turn * 4.0).z;
+    float glint = smoothstep(-0.95, 0.85, (1.0 - 0.8 * broken) * (7.0 * mainWave.y + 10.0 * fold.y)
                            + 16.0 * ripple.y + 31.0 * detail.y + 0.65 * chop);
     float power = spark * (0.35 + 0.9 * crest) * (0.28 + 1.68 * glint * glint);
     // Keep individual glints visible as the current carries them through troughs.

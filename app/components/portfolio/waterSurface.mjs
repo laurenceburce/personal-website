@@ -16,11 +16,11 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   const field = () => new Float32Array(cols * rows);
   const lift = field(), vx = field(), vy = field(), damping = field();
   const centreX = field(), centreY = field();
-  // The shape travels with the swell. Pressure and velocity can die away
-  // without undoing the displacement or the change in local wave direction.
-  const shiftX = field(), shiftY = field(), rotation = field();
+  // Keep the amount of mixing in the moving water after pressure settles.
+  // The grid also seeds new particles when the layout changes density.
+  const shiftX = field(), shiftY = field(), mixing = field();
   const fractions = new Float64Array(rows);
-  const material = [shiftX, shiftY, rotation];
+  const material = [shiftX, shiftY, mixing];
   // Keep the Courant number below 1/sqrt(2) in two dimensions.
   const speed = Math.min(0.60 * cell / STEP, Math.max(235, width * 0.32));
   const depth = Math.min(116, height * 0.24);
@@ -44,7 +44,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
         const old = previous.sample(x * previous.width, y * previous.height);
         shiftX[k] = old.x * width / previous.width;
         shiftY[k] = old.y * height / previous.height;
-        rotation[k] = old.turn;
+        mixing[k] = old.turn;
       }
     }
   }
@@ -92,6 +92,9 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     const radius = 2.6 * scale / cell;
     const turn = 1.25 * distance / (scale * samples);
     const force = (pressed ? 1.55 : 1.28) * speed / (distance + speed * STEP);
+    const coupling = -distance / (0.68 * scale * samples);
+    const nx = distance ? -dy / distance : 0, ny = distance ? dx / distance : 0;
+    const spreadSpeed = 0.52 * distance * force * speed * STEP / (speed * STEP + distance);
     const x0 = Math.max(1, Math.floor(cx - radius)), x1 = Math.min(cols - 2, cx + radius);
     const y0 = Math.max(1, Math.floor(cy - radius)), y1 = Math.min(rows - 2, cy + radius);
     for (let j = y0; j <= y1; j++) {
@@ -103,16 +106,18 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
         const wy = Math.exp(-u * u - (v + face) * (v + face));
         const k = j * cols + i;
         if (distance) {
-          // A stroke turns the local slopes of the swell itself. Use distance
-          // travelled so reversing a stroke stirs it again, never rewinds it.
+          // Accumulate local turnover from distance, including reversals.
           const du = u + fractions[j] * cell / scale;
           const weight = Math.max(0, 1 - (du * du + v * v) / 5.76);
-          rotation[k] += turn * weight * weight * weight;
+          mixing[k] += turn * weight * weight * weight;
 
-          // Add momentum, letting compression ahead of the stroke build the crest.
-          const coupling = -distance / (0.68 * scale * samples);
-          vx[k] += (dx * force - vx[k]) * (1 - Math.exp(coupling * wx));
-          vy[k] += (dy * force - vy[k]) * (1 - Math.exp(coupling * wy));
+          // Split the flow across the stroke as well as along it. A return
+          // stroke diverts oncoming water out to both sides of the wake.
+          const side = u * nx + v * ny;
+          const opposing = Math.max(0, -(dx * vx[k] + dy * vy[k]) / distance);
+          const out = spreadSpeed + Math.min(speed, 2 * opposing);
+          vx[k] += (force * dx + out * nx * (side + face * nx) - vx[k]) * (1 - Math.exp(coupling * wx));
+          vy[k] += (force * dy + out * ny * (side + face * ny) - vy[k]) * (1 - Math.exp(coupling * wy));
         } else if (pressed) {
           // A held finger presses water outwards.
           vx[k] += (u + face) * wx * 220 * STEP;
@@ -201,16 +206,16 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   // Reuse one sample for all particles. The grid extends beyond the visible
   // surface so that wraparound and offscreen points have a defined velocity.
   const reading = { vx: 0, vy: 0, x: 0, y: 0, lift: 0, turn: 0 };
-  function sample(x, y) {
+  function sample(x, y, includeShift = true) {
     const u = Math.max(1, Math.min(cols - 2.001, x / cell + BORDER));
     const v = Math.max(1, Math.min(rows - 1.001, y / cell + BORDER));
     const i = Math.floor(u), j = Math.floor(v), k = j * cols + i;
     const a = u - i, b = v - j;
     reading.vx = interpolate(centreX, k, cols, a, b);
     reading.vy = interpolate(centreY, k, cols, a, b);
-    reading.x = readMaterial(shiftX, j, u, b);
-    reading.y = readMaterial(shiftY, j, u, b);
-    reading.turn = readMaterial(rotation, j, u, b);
+    reading.x = includeShift ? readMaterial(shiftX, j, u, b) : 0;
+    reading.y = includeShift ? readMaterial(shiftY, j, u, b) : 0;
+    reading.turn = readMaterial(mixing, j, u, b);
     reading.lift = interpolate(lift, k, cols, a, b);
     return reading;
   }
