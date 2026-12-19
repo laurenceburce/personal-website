@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 import { IconMail } from "./icons";
 import useHeroMotion from "./useHeroMotion";
+import WaveViewer from "./WaveViewer";
 
 export default function HeroSection({ theme }) {
-  const hero = useHeroMotion(theme);
+  const { hero, moveWater } = useHeroMotion(theme);
 
   useEffect(() => {
     // Some WebKit builds render every Manrope weight at its thinnest setting.
@@ -57,6 +58,7 @@ export default function HeroSection({ theme }) {
           </p>
         </div>
       </div>
+      <WaveViewer moveWater={moveWater} />
       <a className="explore" href="#about" aria-label="Scroll to About">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

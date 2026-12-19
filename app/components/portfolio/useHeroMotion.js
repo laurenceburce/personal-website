@@ -16,7 +16,8 @@ export default function useHeroMotion(theme) {
 
   useEffect(() => {
     const section = hero.current;
-    const field = section.querySelector(".wave-field");
+    const inline = section.querySelector(".wave-field");
+    let field = inline;
     if (isMagnifierView()) {
       document.documentElement.dataset.magnifier = "true";
       const canvas = document.createElement("canvas");
@@ -34,7 +35,7 @@ export default function useHeroMotion(theme) {
     const embedded = window.self !== window.top;
     let still = motion.matches || embedded;
     let light = document.documentElement.dataset.theme === "light";
-    let visible = false;
+    let heroVisible = false;
     let frame = 0, last = 0, elapsed = 0;
     let targetX = 0, targetY = 0, x = 0, y = 0;
     let height = 1, amplitude = 1;
@@ -71,6 +72,11 @@ export default function useHeroMotion(theme) {
     }
 
     function paint(dt) {
+      updatePointer(dt);
+      if (field !== inline) {
+        wave.draw(elapsed, 0, light, pointer);
+        return;
+      }
       const ease = 1 - Math.exp(-dt * 4);
       x += (targetX - x) * ease;
       y += (targetY - y) * ease;
@@ -79,7 +85,6 @@ export default function useHeroMotion(theme) {
       const a = still ? 0 : amplitude;
       const rise = Math.sin(t * 0.82) * 4 - scroll * 46;
       const shift = Math.sin(t * 0.51) * 2 + x * 9;
-      updatePointer(dt);
 
       // Leave the actions in normal flow while the three text planes drift.
       words.forEach((word, i) => {
@@ -95,8 +100,12 @@ export default function useHeroMotion(theme) {
       notifyMagnifier("hero");
     }
 
+    function waterVisible() {
+      return heroVisible || field !== inline;
+    }
+
     function tick(now) {
-      if (!visible || document.hidden || still) return;
+      if (!waterVisible() || document.hidden || still) return;
       frame = requestAnimationFrame(tick);
       const ms = now - last;
       if (ms >= 1000 / (pointer.strength > 0.1 ? 60 : 30) - 1) {
@@ -109,7 +118,7 @@ export default function useHeroMotion(theme) {
 
     function refresh() {
       cancelAnimationFrame(frame);
-      if (!visible || document.hidden) return;
+      if (!waterVisible() || document.hidden) return;
       paint(0);
       if (still) return;
       last = performance.now();
@@ -117,7 +126,7 @@ export default function useHeroMotion(theme) {
     }
 
     function follow(event) {
-      if (!visible || still) return;
+      if (!waterVisible() || still) return;
       const touch = event.pointerType === "touch";
       const down = event.type === "pointerdown";
       if (!event.isPrimary) {
@@ -125,7 +134,7 @@ export default function useHeroMotion(theme) {
         if (touch && down) input = null;
         return;
       }
-      const target = touch ? field : section;
+      const target = touch || field !== inline ? field : section;
       if (!target.contains(event.target) && !event.target.closest?.(".ft-mag-touch-surface")) {
         reset();
         return;
@@ -192,22 +201,34 @@ export default function useHeroMotion(theme) {
       refresh();
     }
 
-    scene.current = { setLight(value) { light = value; refresh(); } };
     const size = new ResizeObserver(() => {
+      if (!field.clientWidth || !field.clientHeight) return;
       height = section.clientHeight;
       amplitude = Math.min(1, field.clientWidth / 780);
       wave.resize();
       refresh();
     });
     size.observe(field);
+    scene.current = {
+      setLight(value) { light = value; refresh(); },
+      moveWater(container) {
+        // Keep the same canvas, particle positions and in-flight waves.
+        size.unobserve(field);
+        field = container || inline;
+        wave.attach(field);
+        input = null;
+        reset();
+        size.observe(field);
+      }
+    };
     // Section anchors leave the last strip of the hero behind the fixed header.
     const view = new IntersectionObserver(([entry]) => {
-      visible = entry.intersectionRatio >= 0.15;
-      if (!visible) { reset(); input = null; pointer.strength = 0; }
+      heroVisible = entry.intersectionRatio >= 0.15;
+      if (!waterVisible()) { reset(); input = null; pointer.strength = 0; }
       refresh();
     }, { threshold: 0.15 });
     view.observe(section);
-    field.addEventListener("touchmove", handleTouchMove, { passive: false });
+    inline.addEventListener("touchmove", handleTouchMove, { passive: false });
     window.addEventListener("pointermove", follow, { passive: true });
     window.addEventListener("pointerdown", follow, { passive: true });
     window.addEventListener("pointerup", release);
@@ -221,7 +242,7 @@ export default function useHeroMotion(theme) {
       size.disconnect();
       view.disconnect();
       cancelAnimationFrame(frame);
-      field.removeEventListener("touchmove", handleTouchMove);
+      inline.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("pointermove", follow);
       window.removeEventListener("pointerdown", follow);
       window.removeEventListener("pointerup", release);
@@ -238,5 +259,5 @@ export default function useHeroMotion(theme) {
     scene.current?.setLight(theme === "light");
   }, [theme]);
 
-  return hero;
+  return { hero, moveWater: container => scene.current?.moveWater(container) };
 }

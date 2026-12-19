@@ -447,6 +447,10 @@ export default function createWave(host) {
   return {
     draw,
     resize,
+    attach(container) {
+      host = container;
+      host.appendChild(canvas);
+    },
     splash(x, y) { renderer?.splash(x, y); },
     dispose() {
       canvas.removeEventListener("webglcontextlost", fallback);

@@ -263,6 +263,64 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
   transition: transform .25s;
 }
 .explore:hover { transform: translateY(3px); }
+
+.wave-control {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 45px;
+  padding: 0 .95rem;
+  border-radius: 2rem;
+  border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--panel) 91%, transparent);
+  font: 700 .83rem/1 var(--font-manrope), sans-serif;
+  box-shadow: 0 6px 20px #090a1c20;
+  cursor: pointer;
+}
+.wave-control:hover { border-color: var(--brand); }
+.wave-expand { left: 1.5rem; bottom: 1.5rem; }
+.wave-exit {
+  top: max(1rem, env(safe-area-inset-top));
+  right: max(1rem, env(safe-area-inset-right));
+}
+html:has(.wave-viewer[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.wave-viewer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+.wave-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at center, rgb(var(--glow) / .16), transparent 75%),
+    linear-gradient(rgb(var(--sky)), var(--canvas));
+}
+/* Crop the empty sky and soft foreground while keeping the rendered
+   surface and pointer coordinates in the same space. */
+.wave-stage .wave-field {
+  inset: -24% 0 auto;
+  height: 142%;
+  z-index: auto;
+  mask-image: none;
+  animation: none;
+}
+.wave-stage .wave-field .wave-surface { touch-action: pinch-zoom; }
 @media (max-width: 1100px) {
   .portfolio { --gutter: 5vw; }
 }
@@ -303,23 +361,29 @@ html[data-magnifier] .wave-field canvas[hidden] { display: none; }
 @media (max-width: 740px) {
   .portfolio { --gutter: 6vw; }
   .vista {
-    min-height: max(100svh, 43rem);
-    padding-top: calc(var(--header-height) + clamp(2.1rem, 5svh, 5rem));
-    grid-template-rows: auto minmax(14rem, 1fr);
+    min-height: 100svh;
+    padding-top: calc(var(--header-height) + clamp(.85rem, 2.3svh, 2rem));
+    grid-template-rows: auto minmax(11rem, 1fr);
   }
   .vista .folio-width { width: 88%; }
-  .wave-field { height: 124%; }
+  .vista > .wave-field {
+    height: 150%;
+    bottom: -18%;
+    mask-image: linear-gradient(black 73%, transparent 88%);
+  }
   .vista::after { background: radial-gradient(ellipse 55% 42% at center, rgb(var(--sky)) 19%, rgb(var(--sky) / 0)); }
   .role { font-size: .75rem; gap: .7rem; }
   .role::before, .role::after { width: 1.9rem; }
-  .intro h1 { margin: 1rem auto 0; max-width: 7em; font-size: clamp(3.1rem, 15.5vw, 5.6rem); }
-  .lede { margin-top: 1.2rem; font-size: 1rem; max-width: 26rem; line-height: 1.6; }
-  .hero-actions { margin-top: 1.55rem; gap: .65rem; }
+  .intro h1 { margin: .8rem auto 0; max-width: 7em; font-size: clamp(3.1rem, 15.5vw, 5.6rem); }
+  .lede { margin-top: .9rem; font-size: 1rem; max-width: 26rem; line-height: 1.5; }
+  .hero-actions { margin-top: 1.15rem; gap: .65rem; }
   .folio-button { min-height: 3rem; padding: 0 1.15rem; font-size: .875rem; gap: .56rem; }
-  .location { margin-top: 1.2rem; font-size: .83rem; color: var(--text); }
+  .location { margin-top: .9rem; font-size: .83rem; color: var(--text); }
+  .wave-expand { left: 1rem; bottom: 1rem; }
   .explore { bottom: 1rem; }
 }
 @media (max-width: 400px) {
+  .wave-expand { padding-inline: .7rem; gap: .3rem; font-size: .79rem; }
   .folio-button { padding: 0; flex: 1; font-size: .84rem; gap: .36rem; }
   .folio-button svg { width: 16px; }
   .header-actions .socials::after { margin: 0 .2rem; }
@@ -766,17 +830,20 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
 @media (max-width: 960px) and (pointer: coarse) {
   body:has(.portfolio) .chat-widget { right: 1rem; bottom: 1rem; }
 }
-@media (max-height: 520px) {
+@media (max-height: 520px), (max-width: 740px) and (max-height: 620px) {
   .portfolio { --header-height: 3.6rem; }
-  .vista { min-height: 32rem; grid-template-rows: auto minmax(11rem, 1fr); padding-top: 5rem; }
+  .vista { min-height: max(32rem, 100svh); grid-template-rows: auto minmax(11rem, 1fr); padding-top: 5rem; }
   .intro h1 { margin-top: .6rem; font-size: min(15vw, 3.35rem); }
   .lede { margin-top: .65rem; font-size: .97rem; line-height: 1.4; }
   .hero-actions, .location { margin-top: .9rem; }
   .folio-button { min-height: 2.8rem; }
-  .explore { bottom: .75rem; }
+  .explore, .wave-expand { bottom: .75rem; }
 }
 @media (max-height: 520px) and (min-width: 460px) {
   .intro h1 { max-width: none; font-size: min(8.2vw, 3.35rem); }
+}
+@media (max-height: 520px) and (min-width: 560px) {
+  .wave-expand { bottom: clamp(.75rem, calc(100% - 100svh + 1rem), 14rem); }
 }
 @media (max-height: 355px) {
   .vista { padding-top: 4rem; }
