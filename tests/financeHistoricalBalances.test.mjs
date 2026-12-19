@@ -235,3 +235,40 @@ test("a paired same-day savings transfer prevents invented December 7 checking o
     "balances follow the selected sequence, without clamping negative values or altering transactions");
   assert.deepEqual({ accounts, transactions, plan, document }, before);
 });
+
+test("refreshing the bank without a matching post cannot change earlier linked balances", () => {
+  const history = [record(1, "2026-12-03", 1, "expense", 20), record(2, "2026-12-04", 1, "income", 50)];
+  const input = { today, rows: [...history.map(row), { id: "later", date: "2026-12-09" }],
+    restart: { version: 1, date: "2026-12-01", balances: [{ accountId: 1, currency: "USD", balance: 1000 }] },
+    historyFrom: "2026-12-01", historyThrough: today, historyComplete: true };
+  for (const [current, activity] of [[1030, history], [980, history], [1630, history],
+    [980, [...history, record(3, today, 1, "expense", 50)]],
+    [1630, [...history, record(4, today, 1, "income", 600)]]]) {
+    const accounts = [{ ...account(1, "checking", "USD", current), isLinked: true }];
+    const result = withLivePlannerAccountSnapshots({ ...input, historyTransactions: activity, accounts });
+    assert.deepEqual(result.map(balances), [[980], [1030], [current]]);
+    const narrow = withLivePlannerAccountSnapshots({ ...input, rows: [row(history[1])], historyTransactions: activity, accounts });
+    assert.deepEqual(balances(narrow[0]), [1030]);
+  }
+});
+
+test("a credit on a different account, a shortfall or an incomplete opening cannot suppress payday", () => {
+  const checking = { ...account(1, "checking", "USD", 149.99), isLinked: true };
+  const savings = { ...account(2, "savings", "USD", 500), isLinked: true };
+  const salary = { id: "salary:" + today, date: today, accountId: 1, amount: 50, currency: "USD",
+    source: "salary", kind: "income", accountMovements: [{ accountId: 1, currency: "USD", amount: 50 }] };
+  const input = { today, accounts: [checking, savings], rows: [salary], historyFrom: "2026-12-01",
+    historyThrough: today, historyComplete: true, restart: { version: 1, date: "2026-12-01",
+      balances: [1, 2].map((accountId) => ({ accountId, balance: 100, currency: "USD" })) } };
+  const enough = { ...checking, nativeCurrentBalance: 150 };
+  for (const patch of [{}, { accounts: [enough], historyComplete: false },
+    { accounts: [enough], historyFrom: "2026-12-02" }, { accounts: [{ ...enough, isLinked: false }] },
+    { accounts: [enough], rows: [salary, { ...salary, source: "manual", id: "another", bankPending: true }] }]) {
+    const options = { ...input, ...patch };
+    const before = structuredClone(options);
+    const result = withLivePlannerAccountSnapshots(options);
+    assert.equal(result[0].bankIncomeReconciliation, undefined);
+    assert.equal(balances(result[0])[0], options.accounts[0].nativeCurrentBalance + 50);
+    assert.deepEqual(options, before);
+  }
+});

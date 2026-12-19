@@ -3105,3 +3105,55 @@ test("mobile navigation opens an existing workspace tab, closes the menu, and re
     assert.equal(focused, true);
   } finally { if (originalWindow === undefined) delete globalThis.window; else globalThis.window = originalWindow; }
 });
+
+test("a paycheck included in checking before the feed catches up stays single across refreshes and planner ranges", () => {
+  const today = "2026-11-20";
+  const startDate = "2026-11-14";
+  const endDate = "2026-12-04";
+  const prior = { id: 10, date: "2026-11-19", accountId: 1, kind: "expense", amount: 40.25,
+    currency: "USD", merchant: "Groceries", provider: "plaid" };
+  const deposit = { id: 11, date: today, accountId: 1, kind: "income", amount: 1200,
+    currency: "USD", merchant: "Electronic deposit payroll", provider: "plaid" };
+  const plan = { ...fixture("plans", 0).snapshot.document.plans[0], startDate, endDate,
+    continuous: true, balanceMode: "live", includeTransactions: true, includeIncome: true,
+    accountLinks: { availableUsdAccountId: 1 }, restart: { version: 1, date: startDate, transactionId: 9,
+      balances: [{ accountId: 1, currency: "USD", balance: 500 }] } };
+  const salary = { amount: 2600, currency: "USD", payFrequency: "biweekly", firstPayDate: today, accountId: 1 };
+  // The bank can include the paycheck and two identical transfers before any
+  // of the three reach the ledger. Each can arrive first, with distinct IDs.
+  const transfers = [12, 13].map((id) => ({ ...deposit, id, amount: 300, merchant: "Transfer in" }));
+  for (const stage of ["before", "missing", "pending", "posted"]) for (const count of [0, 1, 2]) {
+    if (stage === "before" && count) continue;
+    const records = [prior, ...transfers.slice(0, count)];
+    if (["pending", "posted"].includes(stage)) records.push({ ...deposit, pending: stage === "pending" });
+    const balance = stage === "before" ? 459.75 : 2259.75;
+    const expected = stage === "before" ? 1659.75 : balance;
+    const props = fixture("plans", 0, { plans: [plan], salary, bills: [] }, { balanceAsOf: today,
+      accounts: [{ id: 1, type: "checking", name: "Checking", currency: "USD", isLinked: true,
+        nativeCurrentBalance: balance, nativeAvailableBalance: balance }],
+      transactions: records, bankPaymentTransactions: records, bankPaymentEvidenceComplete: true });
+    props.today = today;
+    props.initialPlanActivity = { ...props.initialPlanActivity, transactions: records,
+      balanceTransactions: records.filter((record) => !record.pending),
+      balanceHistoryFrom: startDate, balanceHistoryThrough: today, balanceHistoryComplete: true };
+    const rows = table(props).rows;
+    const payday = rows.filter((row) => row.date === today);
+    assert.equal(payday.length, 1 + count, stage);
+    const pay = payday.find((row) => row.amount === deposit.amount);
+    assert.equal(payday.at(-1).accountBalanceSnapshot[0].balance, expected, stage);
+    assert.equal(pay.completed, stage === "posted", "a balance alone cannot mark salary posted");
+    assert.equal(pay.bankIncomeReconciliation?.increase,
+      ["missing", "pending"].includes(stage) ? 1800 - count * 300 : undefined);
+    assert.equal(rows.find((row) => row.transactionId === prior.id).projectedBalanceUsd, 459.75, stage);
+    assert.equal(rows.at(-1).projectedBalanceUsd, expected + 1200, stage);
+    const summary = analytics(props);
+    assert.equal(summary.assets.USD.projected, expected + 1200, stage);
+    assert.equal(summary.cashflow.USD.income, stage === "before" ? 2400 : 1200);
+    const narrow = structuredClone(props);
+    narrow.legacyRange = false;
+    narrow.initialPlannerRange.startDate = "2026-11-21";
+    narrow.initialPlanActivity.from = today;
+    narrow.initialPlanActivity.transactions = records.filter((record) => record.date >= today);
+    assert.equal(table(narrow).rows.at(-1).projectedBalanceUsd, expected + 1200, stage);
+  }
+});

@@ -41,9 +41,9 @@ function uniqueSubset(rows, target) {
  */
 export function reconcileHistoricalBankBalances({ accounts = [], transactions = [], restart, rows = [],
   today = localDate(), historyFrom, historyThrough, historyComplete = false } = {}) {
-  const empty = { transactions: [], reconciliations: [], reconciledAccountIds: [], verifiedAccountIds: [] };
+  const result = { transactions: [], reconciliations: [], reconciledAccountIds: [], verifiedAccountIds: [], openingBalances: new Map() };
   if (restart?.version !== 1 || !day(restart.date) || !day(today) || !historyComplete ||
-      !day(historyFrom) || historyFrom > restart.date || !day(historyThrough) || historyThrough < today) return empty;
+      !day(historyFrom) || historyFrom > restart.date || !day(historyThrough) || historyThrough < today) return result;
   const openings = new Map((restart.balances || []).map((row) => [Number(row.accountId), row]));
   const records = new Map();
   for (const transaction of transactions) {
@@ -55,13 +55,13 @@ export function reconcileHistoricalBankBalances({ accounts = [], transactions = 
     // A posted replacement wins over a stale duplicate in another loaded slice.
     if (!previous || (previous.pending && !transaction.pending)) records.set(key, transaction);
   }
-  const result = { transactions: [], reconciliations: [], reconciledAccountIds: [], verifiedAccountIds: [] };
   for (const account of accounts.filter(active)) {
     const accountId = Number(account.id);
     const opening = openings.get(accountId);
     const openingBalance = money(opening?.balance);
     const current = money(Object.hasOwn(account, "nativeCurrentBalance") ? account.nativeCurrentBalance : account.currentBalance);
     if (opening?.currency !== account.currency || openingBalance == null || current == null) continue;
+    result.openingBalances.set(accountId, openingBalance);
     const native = [...records.values()].filter((row) => Number(row.accountId) === accountId && row.currency === account.currency);
     const posted = native.filter((row) => !row.pending && !row.awaitingBankSync);
     const expected = roundMoney(openingBalance + posted.reduce((sum, row) => sum +

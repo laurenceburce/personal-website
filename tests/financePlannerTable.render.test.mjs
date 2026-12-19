@@ -2125,3 +2125,16 @@ test("changing column layouts preserves the first fully visible row rather than 
   get.render();
   assert.equal(get.scroller.scrollTop, 50, "collapsing restores that same fully visible row's offset");
 });
+
+test("a possible deposit explains the bank difference without a duplicate account change or a Done label", () => {
+  const pay = row({ id: "salary:" + today, date: today, source: "salary", kind: "income", amount: 1200,
+    description: "Salary", usd: 1200, accountMovements: [{ accountId: 1, currency: "USD", amount: 1200 }],
+    bankIncomeReconciliation: { accountId: 1, increase: 1800 } });
+  for (const renderTable of [render, renderExpanded]) {
+    const body = renderedRow(renderTable([pay]), pay.id);
+    assert.match(plain(body), /Bank feed catching up/);
+    assert.match(plain(body), /bank reports \$1,800.00 more.*skips it in projections/);
+    assert.doesNotMatch(body, /fpt-status-done/);
+    if (renderTable === renderExpanded) assert.deepEqual(changeTags(body, 1), []);
+  }
+});

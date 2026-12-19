@@ -251,9 +251,11 @@ additional schedule and savings-target columns.
   mobile, labeled by account name, currency, and balance owed for credit/loan accounts.
   On mobile, the table scrolls inside its own viewport to keep the horizontal
   balances readable. Portrait and landscape are supported.
-  Future rows show projections; recorded rows reconstruct tracked balances from
-  current values and later posted activity, following the table's transaction order
-  within each day. Later transactions do not change earlier rows' account balances.
+  Future rows show projections. With a captured opening and complete history,
+  linked checking and savings use that opening and dated activity for past days.
+  A new bank balance alone cannot shift earlier balances. Corrections or late
+  postings can still update history from their effective date. Other accounts
+  use current values and later recorded activity. Same-day rows follow table order.
   Today's running balances include earlier planned movements even on subsequent
   recorded rows, so a planned savings transfer remains in later running balances.
   These combined balances are projections. The summary retains actual current
@@ -295,8 +297,15 @@ additional schedule and savings-target columns.
   rate, or use **Edit recurring entry** to change the series default. Editing a
   completed conversion preserves its completion and updates its recorded manual
   movements while imported bank amounts remain authoritative.
-  If a received salary is already in the bank balance but its transaction has not
-  arrived in the feed, use **Record receipt** on that salary occurrence. This keeps
+  A linked bank may update its balance before sending deposit details. With
+  complete history from the opening, the planner compares the bank balance with
+  recorded activity. If the unexplained increase covers all outstanding deposits
+  due today and carried pending credits on that account, **Bank feed catching up**
+  flags today's salary and pending deposits. They stay out of projections to avoid
+  counting them twice. This estimate can include unrelated deposits. It never
+  creates transactions, marks a receipt as posted or changes future paydays.
+  To confirm a received salary before it arrives in the feed, use
+  **Record receipt** on that salary occurrence. This keeps
   the deposit on its actual date, restores earlier balances, and prevents the same
   salary being projected again. Editing the planned amount alone does not record
   its receipt; the bank transaction replaces the recorded receipt when it arrives.

@@ -12,7 +12,8 @@ import FinancePlannerRowActions from "./FinancePlannerRowActions";
 import "./finance-planner-table.css";
 
 const fundingPending = (row) => Boolean(row.bankPaymentInTransit && row.fundingDebitPending);
-const bankFeedCatchingUp = (row) => Boolean(row.bankPendingReconciliation && !row.unexplainedBankPendingFunds);
+const bankFeedCatchingUp = (row) => Boolean(row.bankIncomeReconciliation ||
+  (row.bankPendingReconciliation && !row.unexplainedBankPendingFunds));
 const recorded = (row, today) => !fundingPending(row) && !row.bankPending && !row.bankPendingRemoved && Boolean(row.completed || row.recordedInAccounts ||
   (row.source === "transaction" && !row.scheduled && row.date <= today));
 const accountRecorded = (row, today) => !row.bankPending && !row.bankPendingRemoved && Boolean(row.recordedInAccounts ||
@@ -101,7 +102,11 @@ function PendingCardFundingDetails({ row, accounts }) {
   </small>;
 }
 
-function BankBalanceReconciliationDetails() {
+function BankBalanceReconciliationDetails({ row }) {
+  if (row.bankIncomeReconciliation) return <small className="fpt-pending-evidence">
+    The bank reports {money(row.bankIncomeReconciliation.increase, row.currency)} more than recorded activity explains.
+    {" "}This deposit may already be included, so the planner skips it in projections.
+  </small>;
   return <small className="fpt-pending-evidence">
     Bank balances and pending transactions are out of sync. Projections use the bank’s available funds while transactions catch up.
   </small>;
@@ -247,7 +252,8 @@ function AccountCell({ row, account, accounts, plan, groupStart }) {
   const pendingFunding = fundingPending(row);
   const receivingCard = pendingFunding && sameAccount(row.toAccountId || row.creditAccountId, account);
   const fundingAccount = pendingFunding && sameAccount(row.fromAccountId, account);
-  const reconciledFunding = bankFeedCatchingUp(row) && sameAccount(row.bankPendingReconciliation.accountId, account);
+  const reconciliation = row.bankIncomeReconciliation || row.bankPendingReconciliation;
+  const reconciledFunding = bankFeedCatchingUp(row) && sameAccount(reconciliation.accountId, account);
   const negative = Number.isFinite(value) && (debt ? value > 0 : value < 0);
   const overdrawn = hasNegativeDepositBalance(row, account, snapshot);
   const belowMinimum = hasBelowMinimumDepositBalance(row, account, snapshot);
@@ -813,7 +819,7 @@ export default function FinancePlannerTable({
               {(accountContext || awaitingBankMatch) && <small className="fpt-transaction-accounts">{accountContext}
                 {awaitingBankMatch && <span className="fpt-bank-match-tag">Awaiting bank match</span>}
               </small>}
-              {bankFeedCatchingUp(row) ? <BankBalanceReconciliationDetails/> : row.bankPending && <small className="fpt-pending-evidence">
+              {bankFeedCatchingUp(row) ? <BankBalanceReconciliationDetails row={row}/> : row.bankPending && <small className="fpt-pending-evidence">
                 {[...new Set((row.pendingTransactions || []).map((item) => item.merchant).filter(Boolean))].join(" · ") || "Bank charge"} · Pending at bank
               </small>}
               {row.bankPendingRemoved && <small className="fpt-pending-evidence">The bank removed its pending charge. Review this entry before recording it.</small>}
@@ -858,7 +864,7 @@ export default function FinancePlannerTable({
             .filter(([, value]) => Number.isFinite(value)).map(([label, value, currency]) =>
               <div key={`${label}-${currency}`}><dt>{label} · {currency}</dt><dd>{money(value, currency)}</dd></div>)}
         </dl>
-        <div className="fpt-note-content">{bankFeedCatchingUp(row) ? <BankBalanceReconciliationDetails/> : fundingPending(row) ? <PendingCardFundingDetails row={row} accounts={accounts}/> : <SourceLabel row={row}/>} {row.notes && <p>{row.notes}</p>}</div>
+        <div className="fpt-note-content">{bankFeedCatchingUp(row) ? <BankBalanceReconciliationDetails row={row}/> : fundingPending(row) ? <PendingCardFundingDetails row={row} accounts={accounts}/> : <SourceLabel row={row}/>} {row.notes && <p>{row.notes}</p>}</div>
       </article>)}</div>
     </details>}
   </section>;

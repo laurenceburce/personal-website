@@ -89,6 +89,7 @@ export function getLivePlannerOpeningRow(plan, { accounts = [] } = {}) {
   };
 }
 const projectedAccountMoves = (row, byId, today) => {
+  if (row.bankIncomeReconciliation) return { moves: [], unfundedCardPayment: false };
   const validMoves = (row.accountMovements || []).filter((move) => {
     const account = byId.get(Number(move.accountId));
     return account && account.currency === move.currency && (!move.recordedDate || move.recordedDate > today);
@@ -157,6 +158,41 @@ const compareRecorded = (first, second) => first.date.localeCompare(second.date)
     ? BigInt(first.key) < BigInt(second.key) ? -1 : BigInt(first.key) > BigInt(second.key) ? 1 : 0
     : first.key.localeCompare(second.key));
 
+// A bank can refresh its balance before delivering the corresponding receipt.
+// Build yesterday's close from the saved opening and the same dated events the
+// table will walk backwards. Never spread a difference at today's bank across
+// every earlier row. The captured opening already covers its own bank day.
+function linkedBankHistory(openings, start, history, byId, current, rows, today) {
+  const previousClose = new Map(openings);
+  const expected = new Map(openings);
+  for (const transaction of history) {
+    const id = Number(transaction.accountId);
+    if (!expected.has(id) || transaction.date <= start || transaction.currency !== byId.get(id).currency) continue;
+    const delta = (transaction.kind === "income" ? 1 : -1) * Number(transaction.amount);
+    expected.set(id, roundMoney(expected.get(id) + delta));
+    if (transaction.date < today) previousClose.set(id, expected.get(id));
+  }
+
+  // A balance increase may cover several missing credits. Don't infer a
+  // receipt, split the difference, or pick winners among competing deposits.
+  // Hold back projections only when the full group fits in the unexplained
+  // increase. Leave the original plan and bank transactions untouched.
+  const deposits = new Map();
+  for (const [id, balance] of expected) {
+    const increase = roundMoney(current.get(id) - balance);
+    if (increase <= 0) continue;
+    const candidates = rows.filter((row) => row.kind === "income" && !row.completed && !row.recordedInAccounts &&
+      !row.bankPendingRemoved && !row.pending && row.source !== "transaction" && row.date > start &&
+      (row.date === today || (row.bankPending && row.date < today)) &&
+      Number(row.accountId) === id && row.currency === byId.get(id).currency && nativeMoney(row.amount) > 0);
+    const total = roundMoney(candidates.reduce((sum, row) => sum + Number(row.amount), 0));
+    if (total > increase) continue;
+    for (const row of candidates) if (row.source === "salary" || row.bankPending)
+      deposits.set(row, { accountId: id, increase });
+  }
+  return { previousClose, deposits };
+}
+
 /** Reconstruct dated account snapshots, with optional same-day running projections for the table. */
 export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], today = localDate(),
   historyTransactions = [], historyFrom, historyThrough, historyComplete = false,
@@ -180,10 +216,11 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
     ...rows.filter((row) => row.bankPendingBalanceReconciled)
       .map((row) => Number(row.bankPendingReconciliation?.accountId)),
   ].filter((id) => byId.get(id)?.isLinked && !isDebt(byId.get(id)) && !verifiedHistoryAccountIds.has(id)));
-  const historicalBalances = (balances) => {
-    if (!uncertainHistoryAccounts.size) return balances;
+  const uncertainPastAccounts = new Set([...uncertainHistoryAccounts].filter((id) => !restoredHistory.openingBalances.has(id)));
+  const historicalBalances = (balances, uncertain = uncertainHistoryAccounts) => {
+    if (!uncertain.size) return balances;
     const known = new Map(balances);
-    for (const id of uncertainHistoryAccounts) known.set(id, null);
+    for (const id of uncertain) known.set(id, null);
     return known;
   };
   const withCurrentBankAnchors = (balances) => {
@@ -209,8 +246,11 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
     seen.add(key);
     return [{ ...transaction, key }];
   }).sort(compareRecorded);
+  const { previousClose, deposits } = linkedBankHistory(restoredHistory.openingBalances, restart?.date,
+    history, byId, current, rows, today);
   const historyById = new Map(history.map((transaction) => [transaction.key, transaction]));
   const prepared = rows.map((row, index) => {
+    if (deposits.has(row)) row = { ...row, bankIncomeReconciliation: deposits.get(row) };
     const restoredIds = restoredHistory.transactions.filter((transaction) =>
       transaction.historicalBankRowIds?.length ? String(transaction.historicalBankRowIds[0]) === String(row.id) :
       [...(row.pendingTransactionIds || []), ...(row.pendingFundingTransactionIds || [])]
@@ -290,6 +330,7 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
       }
       if (finalLeg) beforeRecorded.set(event.owner.index, new Map(reversed));
     }
+    if (date === today) for (const [id, balance] of previousClose) reversed.set(id, balance);
   }
   const displayBases = new Map();
   const nextByDate = new Map();
@@ -313,13 +354,14 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
   const withProjections = (balances) => new Map([...balances].map(([id, value]) =>
     [id, value == null ? null : roundMoney(value + (projectedDeltas.get(id) || 0))]));
   const result = (row, balances, kind, note, reconstructed = false) => {
-    const uncertain = kind !== "unavailable" && reconstructed && uncertainHistoryAccounts.size > 0;
-    const known = uncertain ? historicalBalances(balances) : balances;
+    const missing = row.date < today ? uncertainPastAccounts : uncertainHistoryAccounts;
+    const uncertain = kind !== "unavailable" && reconstructed && missing.size > 0;
+    const known = uncertain ? historicalBalances(balances, missing) : balances;
     const estimated = reconstructed && kind !== "unavailable" && restoredHistoryAccountIds.size > 0;
     return { ...row, accountBalanceSnapshot: snapshot(known, estimated),
       accountBalanceSnapshotKind: estimated ? "projected" : kind,
       accountBalanceSnapshotNote: uncertain
-        ? `${note} Historical balances for ${selected.filter((account) => uncertainHistoryAccounts.has(Number(account.id))).map((account) => account.name || "Account").join(", ")} are unavailable while bank balances and pending transactions reconcile. Current balances remain available in the summary.`
+        ? `${note} Historical balances for ${selected.filter((account) => missing.has(Number(account.id))).map((account) => account.name || "Account").join(", ")} are unavailable while bank balances and pending transactions reconcile. Current balances remain available in the summary.`
         : estimated ? `${note} Historical balances include pending withdrawals reconciled to the bank's current balance. Their posting dates are estimated until the bank supplies posted transactions.` : note,
       projectedBalanceUsd: kind === "unavailable" ? null : sumBalances(selected, known, "USD", false),
       projectedBalancePhp: kind === "unavailable" ? null : sumBalances(selected, known, "PHP", false) };
@@ -349,6 +391,8 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
     if (bankHistoryReflected && complete && row.date <= today) return result(row,
       withProjections(historical.get(index) || displayBases.get(index)), "projected",
       "Running balance after this withdrawal, which is already reflected in the bank balance; it is counted once.", true);
+    if (row.bankIncomeReconciliation) return result(row, withProjections(displayBases.get(index)), "projected",
+      "The bank balance may already include this deposit. Projections exclude it while the transaction feed catches up.", row.date < today);
     if (row.bankPending) {
       const dated = row.date < today && historyComplete && historyFrom <= row.date && historyThrough >= today;
       return result(row, withProjections(dated ? displayBases.get(index) : current), "projected",
@@ -369,11 +413,11 @@ export function withLivePlannerAccountSnapshots({ accounts = [], rows = [], toda
             "Running balance includes earlier planned movements. The recorded account balance is retained separately; recorded movements are counted once.", true),
             recordedAccountBalanceSnapshot: snapshot(historicalBalances(base), restoredHistoryAccountIds.size > 0) };
         return result(row, base, "recorded",
-          `After recorded activity on ${cutoff.date}. Reconstructed from the dated current balance and later recorded movements; planned entries are excluded.`, true);
+          `After recorded activity on ${cutoff.date}. Reconstructed from dated account balances and recorded movements. Planned entries are excluded.`, true);
       }
       return result(row, withProjections(base), hasProjectedActivity ? "projected" : "recorded", hasProjectedActivity
         ? "Account balances after this row, including earlier planned movements. Recorded transactions are counted once."
-        : `After recorded activity on ${cutoff.date}. Reconstructed from current balances and later recorded movements; same-day rows follow planner order.`, true);
+        : `After recorded activity on ${cutoff.date}. Reconstructed from dated account balances and recorded movements in planner order.`, true);
     }
     if (row.date >= today && (!row.completed || hasEvidence || isRecorded)) {
       if (row.date === today && !todayComplete) return result(row, new Map(), "unavailable",
@@ -417,7 +461,7 @@ export function getLivePlannerAnalytics({ accounts = [], rows = [], range, today
   const ordered = rows.map((row, index) => ({ row, index })).sort((first, second) => first.row.date.localeCompare(second.row.date) || first.index - second.index);
   const seen = new Set();
   if (hasProjection) for (const { row } of ordered) {
-    if (!Number.isFinite(dateTime(row.date)) || (row.date < today && !row.bankPending) || row.bankPendingRemoved || row.date > safeRange.endDate || row.completed || row.pending ||
+    if (row.bankIncomeReconciliation || !Number.isFinite(dateTime(row.date)) || (row.date < today && !row.bankPending) || row.bankPendingRemoved || row.date > safeRange.endDate || row.completed || row.pending ||
         (row.source === "transaction" && row.date <= today)) continue;
     if (row.id != null && seen.has(String(row.id))) continue;
     if (row.id != null) seen.add(String(row.id));
