@@ -254,6 +254,24 @@ test("a fixed simulation step keeps motion consistent across frame rates", () =>
   }
 });
 
+test("a phone tap sends a small ripple out in all directions without launching a travelling crest", () => {
+  const water = createWaterSurface(390, 450);
+  const idle = pointer(0, { active: false, strength: 0 });
+  const x = 192, y = 240;
+  const ring = [[56, 0], [-56, 0], [0, 56], [0, -56]];
+  water.splash(x, y);
+  water.advance(idle);
+  assert.ok(water.sample(x, y).lift < -10);
+  for (const [dx, dy] of ring) assert.ok(Math.abs(water.sample(x + dx, y + dy).lift) < 0.1);
+
+  for (let i = 1; i < 18; i++) water.advance(idle);
+  for (const [dx, dy] of ring) assert.ok(water.sample(x + dx, y + dy).lift > 1);
+  assert.ok(Math.abs(water.sample(x, y).lift) < 0.1);
+  assert.equal(water.fronts.length, 0);
+  for (let i = 0; i < 120 && water.active; i++) water.advance(idle);
+  assert.equal(water.active, false);
+});
+
 test("holding the pointer creates a shallow depression and pausing preserves the surface", () => {
   const water = createWaterSurface(390, 448);
   for (let i = 0; i < 90; i++) water.advance(pointer(200, { radius: 205 }));

@@ -3,6 +3,12 @@ import createWave from "./createWave";
 import { isMagnifierView, MAGNIFIER_READY, notifyMagnifier } from "./magnifierSync";
 
 const WAVE_HOLD_MS = 220;
+const TAP_MS = 320;
+const TAP_RADIUS = 8;
+
+function withinTapRadius(input, event) {
+  return Math.hypot(event.clientX - input.x, event.clientY - input.y) <= TAP_RADIUS;
+}
 
 export default function useHeroMotion(theme) {
   const hero = useRef(null);
@@ -128,7 +134,15 @@ export default function useHeroMotion(theme) {
         // start a stroke halfway through a scroll or after a pinch.
         if (touch && event.type !== "pointerdown") return;
         input = { id: event.pointerId, lastX: event.clientX, lastY: event.clientY };
-        if (touch) input.touchStart = event.timeStamp;
+        if (touch) {
+          input.touchStart = event.timeStamp;
+          input.tap = field.contains(event.target);
+        }
+      } else if (input.tap) {
+        // Ignore fingertip jitter until a drag starts. A return stroke that
+        // ends where it began must still count as a drag.
+        if (withinTapRadius(input, event)) return;
+        input.tap = false;
       }
       input.x = event.clientX;
       input.y = event.clientY;
@@ -153,6 +167,13 @@ export default function useHeroMotion(theme) {
       if (event.type === "pointercancel") {
         input = null;
         reset();
+        return;
+      }
+      if (input.tap && !input.released && event.timeStamp - input.touchStart <= TAP_MS && withinTapRadius(input, event)) {
+        const rect = field.getBoundingClientRect();
+        wave.splash((input.x - rect.left) / rect.width, (input.y - rect.top) / rect.height);
+        pointer.strength = 1;
+        input = null;
         return;
       }
       // Let the next frame consume any movement just before release.

@@ -3,6 +3,8 @@ import createParticleFlow from "./particleFlow.mjs";
 import createWaterSurface from "./waterSurface.mjs";
 import createWavePattern from "./wavePattern.mjs";
 
+const SPLASH_SECONDS = 0.42;
+
 // Reuse this visit's scatter when switching between compact and wide layouts.
 function generatePoints({ rows, columns }, seed) {
   const points = new Float32Array(rows * columns * 4);
@@ -51,6 +53,7 @@ const vertexSource = `
   uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
   uniform vec2 viewport;
   uniform vec3 scatter; // parcel spacing and sample index
+  uniform vec4 splash; // normalized impact point, age in seconds, initial angle
   uniform float scroll;
 
   // Each corner of a triangular lattice contributes a local, slowly turning
@@ -80,6 +83,22 @@ const vertexSource = `
   }
 
   void main() {
+    if (splash.w > 0.0) {
+      // Reuse the foam seeds and soft point sprites for a few airborne drops.
+      float t = splash.z;
+      float seed = particle.z + 0.5;
+      float angle = splash.w + 6.283185 * particle.w;
+      float flight = mix(0.23, ${SPLASH_SECONDS}, seed);
+      float radius = 4.0 + t * (105.0 - 48.0 * seed);
+      vec2 offset = radius * vec2(cos(angle), 0.38 * sin(angle));
+      offset.y -= 680.0 * t * (flight - t);
+      vec2 position = splash.xy + offset / viewport;
+      gl_Position = vec4(position * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+      gl_PointSize = (3.8 + 2.6 * seed) * scale;
+      vec3 color = mix(vec3(0.34, 0.98, 1.0), vec3(0.0, 0.52, 0.62), light);
+      tint = vec4(color, 1.0 - smoothstep(0.55 * flight, flight, t));
+      return;
+    }
     vec2 position = flow.xy;
     vec2 grain = particle.zw;
     if (scatter.z > 0.0) {
@@ -197,6 +216,8 @@ function createWebGL(canvas, currentSpeed) {
   const scroll = uniform("scroll");
   const light = uniform("light");
   const scatter = uniform("scatter");
+  const splash = uniform("splash");
+  const splashes = [];
   let water;
   function attribute(name, size) {
     const buffer = gl.createBuffer();
@@ -234,8 +255,14 @@ function createWebGL(canvas, currentSpeed) {
         gl.bufferData(gl.ARRAY_BUFFER, current.surface, gl.DYNAMIC_DRAW);
       }
     },
+    splash(x, y) {
+      splashes.push({ x, y, age: 0, angle: 1 + Math.random() * 2 * Math.PI });
+    },
     draw(pattern, offset, isLight, pointer) {
       if (!width || !height) return;
+      for (const tap of splashes) {
+        if (tap.age === 0 && pointer.dt) water.splash(tap.x * width, tap.y * height, offset);
+      }
       water.advance(pointer, offset);
       if (current.advance(pointer, width, height, offset, water)) {
         gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);
@@ -254,6 +281,16 @@ function createWebGL(canvas, currentSpeed) {
       for (let start = 0; start < layout.count; start += parcels) {
         gl.uniform3f(scatter, 1.16 / layout.columns, 0.92 / layout.rows, start / parcels);
         gl.drawArrays(gl.POINTS, 0, Math.min(parcels, layout.count - start));
+      }
+      if (splashes.length) {
+        for (let i = splashes.length - 1; i >= 0; i--) {
+          const tap = splashes[i];
+          gl.uniform4f(splash, tap.x, tap.y, tap.age, tap.angle);
+          gl.drawArrays(gl.POINTS, 0, 22);
+          tap.age += pointer.dt;
+          if (tap.age >= SPLASH_SECONDS) splashes.splice(i, 1);
+        }
+        gl.uniform4f(splash, 0, 0, 0, 0);
       }
     },
     dispose() {
@@ -349,6 +386,7 @@ export default function createWave(host) {
   return {
     draw,
     resize,
+    splash(x, y) { renderer?.splash(x, y); },
     dispose() {
       canvas.removeEventListener("webglcontextlost", fallback);
       renderer?.dispose();
