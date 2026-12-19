@@ -33,6 +33,41 @@ const pointer = (x, overrides) => ({
   active: true, strength: 1, radius: 165, x, y: 175, dx: 0, dy: 0, dt: 1 / 60, ...overrides
 });
 
+test("the prevailing current carries idle particles sideways, faster in the foreground", () => {
+  for (const direction of [-1, 1]) {
+    const flow = createParticleFlow([0, 2, 0.3, 1, 0, 1, -0.2, 1], direction);
+    const idle = pointer(0, { active: false, strength: 0 });
+    for (let i = 0; i < 60; i++) flow.advance(idle, 1440, 500);
+    const far = direction * (flow.state[0] - 0.5);
+    const near = direction * (flow.state[4] - 0.5);
+    assert.ok(far > 0.015 && near > far);
+    const paused = flow.state.slice();
+    flow.advance({ ...idle, dt: 0 }, 1440, 500);
+    assert.deepEqual(flow.state, paused);
+  }
+});
+
+test("a half-width swipe can carry a surface particle across the screen against the current", () => {
+  for (const width of [390, 1440, 2560]) {
+    for (const direction of [-1, 1]) {
+      const flow = createParticleFlow([-0.8 * direction, 1, 0.34, 1], -direction);
+      // Starting 10% from one edge, sweep for half a second and then let go.
+      let position = 0.1;
+      for (let frame = 1; frame <= 100 && position < 0.9; frame++) {
+        const active = frame <= 30;
+        const x = width * (0.5 + direction * (Math.min(frame, 30) / 60 - 0.43));
+        flow.advance(pointer(x, { active, y: 315, dx: active ? direction * width / 60 : 0 }), width, 500);
+        const next = 0.5 + direction * (flow.state[0] - 0.5);
+        // A wrap at the starting edge must never count as crossing the screen.
+        assert.ok(next >= position && next - position < 0.04);
+        if (frame === 30) assert.ok(next > 0.35 && next < 0.65);
+        position = next;
+      }
+      assert.ok(position >= 0.9);
+    }
+  }
+});
+
 // A mobile point at the center of a 1000 × 500 surface, plus one out of reach.
 function particleSweep(dx, dy, fps = 60) {
   const flow = createParticleFlow([0, 1, 0.49, 1, -0.9, 1, 0.49, 1]);
