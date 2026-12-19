@@ -31,12 +31,12 @@ const vertexSource = `
 #if __VERSION__ >= 300
   in vec4 particle;
   in vec4 flow;
-  in vec3 surface;
+  in vec4 surface;
   out vec4 tint;
 #else
   attribute vec4 particle;
   attribute vec4 flow;
-  attribute vec3 surface;
+  attribute vec4 surface;
   varying vec4 tint;
 #endif
   uniform float scale, span, light;
@@ -51,7 +51,9 @@ const vertexSource = `
     vec3 hash = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
     hash += dot(hash, hash.yzx + 33.33);
     vec2 seed = fract((hash.xx + hash.yz) * hash.zy);
-    float angle = 6.283185 * seed.x + turn * (2.0 * seed.y - 1.0);
+    // The last component of the particle's surface state is the accumulated
+    // change of gradient direction at this part of the moving wave.
+    float angle = 6.283185 * seed.x + turn * (2.0 * seed.y - 1.0) + surface.w;
     vec2 g = vec2(cos(angle), sin(angle));
     float w = max(0.5 - dot(delta, delta), 0.0);
     float h = dot(g, delta);
@@ -182,7 +184,7 @@ function createWebGL(canvas, currentSpeed) {
   }
   const buffer = attribute("particle", 4);
   const flowBuffer = attribute("flow", 4);
-  const surfaceBuffer = attribute("surface", 3);
+  const surfaceBuffer = attribute("surface", 4);
   gl.enable(gl.BLEND);
   let current;
   let width, height;
@@ -191,7 +193,9 @@ function createWebGL(canvas, currentSpeed) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       width = canvas.clientWidth;
       height = canvas.clientHeight;
-      water = createWaterSurface(width, height, currentSpeed, span);
+      if (width && height && (water?.width !== width || water.height !== height)) {
+        water = createWaterSurface(width, height, currentSpeed, span, water);
+      }
       gl.uniform2f(uniform("viewport"), width, height);
       gl.uniform1f(uniform("scale"), scale);
       gl.uniform1f(uniform("span"), span);
@@ -206,6 +210,7 @@ function createWebGL(canvas, currentSpeed) {
       }
     },
     draw(pattern, offset, isLight, pointer) {
+      if (!width || !height) return;
       water.advance(pointer, offset);
       if (current.advance(pointer, width, height, offset, water)) {
         gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);

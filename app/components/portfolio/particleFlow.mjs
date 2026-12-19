@@ -8,25 +8,37 @@ export default function createParticleFlow(points, current = 0, span = 1) {
   // State holds surface coordinates and velocity relative to the moving water.
   // Each particle samples the shared water for surface deformation and lift.
   const state = new Float32Array(points.length);
-  const surface = new Float32Array(points.length / 4 * 3);
+  const surface = new Float32Array(points.length);
   const drift = current / (2 * CAMERA_HEIGHT * span);
   for (let i = 0; i < points.length; i += 4) {
     state[i] = 0.5 + 0.5 * points[i] / points[i + 1];
     state[i + 1] = CAMERA_HEIGHT / points[i + 1];
   }
-  let moving = false, disturbed = false, surfaceChanged = false;
+  let moving = false, disturbed = false, surfaceChanged = false, lastWater;
 
   function advance(pointer, width, height, scroll = 0, water) {
     const { dt, dx, dy, x, y, radius } = pointer;
     const distance = Math.hypot(dx, dy);
-    if (!dt || !width || !height || (!current && !distance && !moving && !water?.active && !disturbed)) return false;
+    const resized = water !== lastWater && water?.modified;
+    if (!width || !height || (!dt && !resized)) return false;
+    if (!current && !distance && !moving && !water?.active && !disturbed && !resized) return false;
 
-    surfaceChanged = disturbed || Boolean(water?.active);
-    disturbed = Boolean(water?.active);
-    if (surfaceChanged && !disturbed) surface.fill(0);
+    lastWater = water;
+    const sampleSurface = Boolean(water?.active || resized);
+    surfaceChanged = disturbed || sampleSurface;
+    disturbed = sampleSurface;
+    if (surfaceChanged && !disturbed) {
+      // Calm particles travel with their modified swell. Only pressure stops.
+      for (let i = 2; i < surface.length; i += 4) surface[i] = 0;
+    }
     if (!disturbed && !distance && !moving) {
       for (let i = 0; i < state.length; i += 4) {
-        state[i] = wrap(state[i] + drift * state[i + 1] * dt, -0.08, 1.16);
+        const next = state[i] + drift * state[i + 1] * dt;
+        state[i] = wrap(next, -0.08, 1.16);
+        if ((next < -0.08 || next >= 1.08) && (surface[i] || surface[i + 1] || surface[i + 3])) {
+          surface.fill(0, i, i + 4);
+          surfaceChanged = true;
+        }
       }
       return true;
     }
@@ -38,7 +50,7 @@ export default function createParticleFlow(points, current = 0, span = 1) {
     const tx = distance ? dx / distance : 0, ty = distance ? dy / distance : 0;
 
     moving = false;
-    for (let i = 0, m = 0; i < state.length; i += 4, m += 3) {
+    for (let i = 0; i < state.length; i += 4) {
       const u = state[i], depth = state[i + 1];
       const oldX = state[i + 2], oldY = state[i + 3];
       let vx = oldX, vy = oldY;
@@ -69,16 +81,20 @@ export default function createParticleFlow(points, current = 0, span = 1) {
       let dxWater = 0, dyWater = 0;
       if (disturbed) {
         const local = water.sample(u * width, (0.04 + depth) * height);
-        surface[m] = local.x;
-        surface[m + 1] = local.y;
-        surface[m + 2] = local.lift;
+        surface[i] = local.x;
+        surface[i + 1] = local.y;
+        surface[i + 2] = local.lift;
+        surface[i + 3] = local.turn;
         // At the horizon the same current covers less screen space. Taper
         // its projected motion so successive pushes cannot empty the back row.
         const perspective = Math.min(1, Math.max(0, (depth - 0.19) / 0.18));
         const shear = (local.vx * local.vx + local.vy * local.vy) * (1 - exposure);
         const entrainment = perspective / Math.sqrt(1 + shear / (120 * 120) + (vx * vx + vy * vy) / (210 * 210));
-        dxWater = local.vx * entrainment * dt / width;
-        dyWater = local.vy * entrainment * perspective * dt / height;
+        // Foam rolls across a stirred current. Vary the deflection with the
+        // changing local slope to avoid sweeping every particle onto one line.
+        const eddy = local.turn ? Math.sin(73 * points[i + 3] + local.turn) * Math.min(0.55, local.turn * 0.12) : 0;
+        dxWater = (local.vx - eddy * local.vy) * entrainment * dt / width;
+        dyWater = (local.vy + eddy * local.vx) * entrainment * perspective * dt / height;
       }
       if (!vx && !vy) {
         state[i] = wrap(u + waterSpeed * dt + dxWater, -0.08, 1.16);

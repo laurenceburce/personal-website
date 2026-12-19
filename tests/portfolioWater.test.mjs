@@ -266,3 +266,49 @@ test("holding the pointer creates a shallow depression and pausing preserves the
   assert.ok(water.lift.every(v => v === 0));
   assert.equal(water.advance(idle), false);
 });
+
+test("the changed crest travels with the swell and survives the pressure settling", () => {
+  const width = 900, height = 400, depth = 0.36;
+  const y = (0.04 + depth) * height;
+  for (const current of [-0.035, 0, 0.035]) {
+    const water = createWaterSurface(width, height, current);
+    for (let i = 1; i <= 36; i++) {
+      water.advance(pointer(200 + 10 * i, { y, dx: 10 }));
+    }
+    const turn = water.sample(390, y).turn;
+    assert.ok(turn > 2);
+    assert.equal(water.sample(820, y).turn, 0);
+
+    const idle = pointer(560, { active: false, strength: 0 });
+    const speed = current * width * depth / (2 * 0.59);
+    for (let frame = 1; frame <= 1200; frame++) {
+      water.advance(idle);
+      if (frame % 60 === 0) {
+        const x = 390 + speed * frame / 60;
+        assert.ok(Math.abs(water.sample(x, y).turn - turn) < 0.01);
+      }
+    }
+    assert.equal(water.active, false);
+    const x = 390 + speed * 20;
+    const settled = water.sample(x, y);
+    assert.equal(settled.lift, 0);
+    assert.ok(settled.x > 100);
+
+    // Even a new particle entering this water should see the altered crest.
+    const resized = createWaterSurface(2 * width, 2 * height, current, 1, water);
+    const z = 0.59 / depth;
+    const flow = createParticleFlow([(2 * x / width - 1) * z, z, 0, 1], current);
+    flow.advance({ ...idle, dt: 0 }, 2 * width, 2 * height, 0, resized);
+    assert.ok(Math.abs(flow.surface[3] - turn) < 0.02);
+    for (let i = 0; i < 60; i++) flow.advance(idle, 2 * width, 2 * height, 0, resized);
+    assert.ok(Math.abs(flow.surface[3] - turn) < 0.02);
+  }
+});
+
+test("opposite swipes through the same water continue to change its shape", () => {
+  const water = createWaterSurface(900, 400);
+  for (let x = 210; x <= 560; x += 10) water.advance(pointer(x, { dx: 10 }));
+  const first = water.sample(380, 175).turn;
+  for (let x = 550; x >= 200; x -= 10) water.advance(pointer(x, { dx: -10 }));
+  assert.ok(water.sample(380, 175).turn > first + 1);
+});
