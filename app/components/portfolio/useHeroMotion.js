@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import createWave from "./createWave";
 import { isMagnifierView, MAGNIFIER_READY, notifyMagnifier } from "./magnifierSync";
 
+const WAVE_HOLD_MS = 220;
+
 export default function useHeroMotion(theme) {
   const hero = useRef(null);
   const scene = useRef(null);
@@ -82,7 +84,7 @@ export default function useHeroMotion(theme) {
       });
       lede.style.translate = still ? "" : `${shift * a * 0.36}px ${(rise + 3 * y) * a * 0.42}px`;
       role.style.translate = still ? "" : `${shift * a * 0.62}px ${(rise + 4 * y) * a * 0.68}px`;
-      // Only scroll moves the camera. Mouse movement drives the water directly.
+      // Only scroll moves the camera. Pointer movement drives the water directly.
       wave.draw(elapsed, scroll * 0.13 * a, light, pointer);
       notifyMagnifier("hero");
     }
@@ -109,29 +111,53 @@ export default function useHeroMotion(theme) {
     }
 
     function follow(event) {
-      if (!visible || still || !event.isPrimary) return;
-      if (!section.contains(event.target) && !event.target.closest?.(".ft-mag-touch-surface")) {
+      if (!visible || still) return;
+      const touch = event.pointerType === "touch";
+      if (!event.isPrimary) {
+        // Give a second finger to the browser for pinch zoom.
+        if (touch && event.type === "pointerdown") input = null;
+        return;
+      }
+      const target = touch ? field : section;
+      if (!target.contains(event.target) && !event.target.closest?.(".ft-mag-touch-surface")) {
         reset();
         return;
       }
       if (!input || input.released || input.id !== event.pointerId) {
+        // Touch pointers implicitly capture their starting element. Don't
+        // start a stroke halfway through a scroll or after a pinch.
+        if (touch && event.type !== "pointerdown") return;
         input = { id: event.pointerId, lastX: event.clientX, lastY: event.clientY };
+        if (touch) input.touchStart = event.timeStamp;
       }
       input.x = event.clientX;
       input.y = event.clientY;
       input.pressed = Boolean(event.buttons);
-      if (event.pointerType === "touch") return;
+      if (touch) return;
       targetX = 2 * event.clientX / window.innerWidth - 1;
       targetY = 2 * event.clientY / window.innerHeight - 1;
+    }
+    function handleTouchMove(event) {
+      if (input?.touchStart == null || event.touches.length !== 1 || !event.cancelable) return;
+      // Decide once, before the browser starts panning. A brief hold lets a
+      // vertical stroke start in the water. An immediate vertical swipe scrolls.
+      input.held ??= event.timeStamp - input.touchStart >= WAVE_HOLD_MS;
+      if (input.held) event.preventDefault();
     }
     function reset() {
       targetX = targetY = 0;
       if (input) input.released = true;
     }
     function release(event) {
+      if (event.pointerId !== input?.id) return;
+      if (event.type === "pointercancel") {
+        input = null;
+        reset();
+        return;
+      }
       // Let the next frame consume any movement just before release.
       if (event.pointerType !== "mouse") reset();
-      else if (input) input.pressed = false;
+      else input.pressed = false;
     }
     function changeMotion(event) {
       still = event.matches || embedded;
@@ -157,10 +183,11 @@ export default function useHeroMotion(theme) {
       refresh();
     }, { threshold: 0.15 });
     view.observe(section);
+    field.addEventListener("touchmove", handleTouchMove, { passive: false });
     window.addEventListener("pointermove", follow, { passive: true });
     window.addEventListener("pointerdown", follow, { passive: true });
     window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", reset);
+    window.addEventListener("pointercancel", release);
     window.addEventListener("blur", reset);
     document.documentElement.addEventListener("pointerleave", reset);
     motion.addEventListener("change", changeMotion);
@@ -170,10 +197,11 @@ export default function useHeroMotion(theme) {
       size.disconnect();
       view.disconnect();
       cancelAnimationFrame(frame);
+      field.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("pointermove", follow);
       window.removeEventListener("pointerdown", follow);
       window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", reset);
+      window.removeEventListener("pointercancel", release);
       window.removeEventListener("blur", reset);
       document.documentElement.removeEventListener("pointerleave", reset);
       motion.removeEventListener("change", changeMotion);

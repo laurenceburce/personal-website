@@ -309,7 +309,10 @@ export default function createWave(host) {
     draw(0, 0, light);
   }
   if (!renderer) canvas = document.createElement("canvas");
-  else canvas.addEventListener("webglcontextlost", fallback);
+  else {
+    canvas.className = "wave-surface";
+    canvas.addEventListener("webglcontextlost", fallback);
+  }
   host.appendChild(canvas);
   return {
     draw,

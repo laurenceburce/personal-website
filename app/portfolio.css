@@ -804,6 +804,11 @@ body:has(.portfolio) .chat-panel { max-height: min(580px, 100dvh - 7rem); }
   .hero-actions { animation-delay: .21s; }
   .location { animation-delay: .28s; }
   .wave-field { animation: wave-rise 1.25s var(--ease-expo) backwards; }
+  /* Let a sideways stroke stay on the water, including turns up and down. */
+  .wave-field .wave-surface {
+    pointer-events: auto;
+    touch-action: pan-y pinch-zoom;
+  }
   .folio-theme svg { animation: enter .32s var(--ease-expo); }
   .portfolio .reveal { transition: transform .65s var(--ease-expo), opacity .42s; }
   .portfolio .pending:not(:focus-within, :target) { opacity: 0; transform: translateY(18px); transition: none; }
