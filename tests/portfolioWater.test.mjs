@@ -24,7 +24,7 @@ test("new wave shapes blend in continuously after the initial targets are reache
   const after = sample(18.001);
   assert.ok(after.every((v, i) => Math.abs(v - before[i]) < 0.005));
   const later = sample(30);
-  assert.notEqual(later[0], initial[0]);
+  assert.notEqual(later[1], initial[1]);
   assert.notEqual(later[3], initial[3]);
   assert.ok(later.every(Number.isFinite));
 });
@@ -35,7 +35,7 @@ const pointer = (x, overrides) => ({
 
 test("the prevailing current carries idle particles sideways, faster in the foreground", () => {
   for (const direction of [-1, 1]) {
-    const flow = createParticleFlow([0, 2, 0.3, 1, 0, 1, -0.2, 1], direction);
+    const flow = createParticleFlow([0, 2, 0.3, 1, 0, 1, -0.2, 1], direction * 0.096);
     const idle = pointer(0, { active: false, strength: 0 });
     for (let i = 0; i < 60; i++) flow.advance(idle, 1440, 500);
     const far = direction * (flow.state[0] - 0.5);
@@ -47,10 +47,59 @@ test("the prevailing current carries idle particles sideways, faster in the fore
   }
 });
 
+test("crests and idle particles travel together at every depth and layout width", () => {
+  for (const value of [0.2, 0.8]) {
+    const sample = createWavePattern(() => value);
+    const start = sample(0).slice();
+    const end = sample(1);
+    for (const span of [0.62, 1]) {
+      for (const z of [1, 2]) {
+        const flow = createParticleFlow([0, z, 0, 1], sample.current, span);
+        for (let i = 0; i < 60; i++) flow.advance(pointer(0), 1200, 500);
+        const travel = (flow.state[0] * 2 - 1) * span * z;
+        for (let i = 0; i < 16; i += 4) {
+          const crestTravel = -(end[i + 2] - start[i + 2]) / start[i];
+          assert.ok(Math.abs(travel - crestTravel) < 0.00001);
+        }
+      }
+    }
+  }
+});
+
+test("a stroke pushes both flanks forward and deflects them in opposite depth directions", () => {
+  const flow = createParticleFlow([
+    0.04, 1, 0.4, 1, 0.05, 1.25, 0.4, 1, // points on either side of the cursor
+    0, 0.85, 0.4, 1, 0, 1.6, 0.4, 1       // outer edges of the stroke
+  ]);
+  flow.advance(pointer(505, { dx: 10, y: 285 }), 1000, 500);
+  assert.ok(flow.state[2] > 0 && flow.state[6] > 0);
+  assert.ok(flow.state[3] > 0 && flow.state[7] < 0);
+  assert.ok(flow.state[10] > 0 && flow.state[14] > 0);
+});
+
+test("a pushed parcel carries its own swell, then rejoins the current at its new position", () => {
+  const flow = createParticleFlow([0, 1, 0.4, 1], -0.096);
+  flow.advance(pointer(525, { dx: 50, y: 315 }), 1000, 500);
+  const idle = pointer(525, { active: false });
+  for (let i = 0; i < 6; i++) flow.advance(idle, 1000, 500);
+  assert.ok(flow.state[0] > 0.6);
+  assert.ok(flow.materialChanged);
+  assert.ok(flow.material[2] > 0.95);
+  assert.ok(Math.abs(flow.material[0] - (-0.096 * 7 / 60)) < 0.00001);
+
+  for (let i = 0; i < 480; i++) flow.advance(idle, 1000, 500);
+  assert.equal(flow.state[2], 0);
+  assert.equal(flow.material[2], 0);
+  assert.equal(flow.materialChanged, false);
+  const x = flow.state[0];
+  flow.advance(idle, 1000, 500);
+  assert.ok(Math.abs(flow.state[0] - x + 0.096 / 120) < 0.00001);
+});
+
 test("a half-width swipe can carry a surface particle across the screen against the current", () => {
   for (const width of [390, 1440, 2560]) {
     for (const direction of [-1, 1]) {
-      const flow = createParticleFlow([-0.8 * direction, 1, 0.34, 1], -direction);
+      const flow = createParticleFlow([-0.8 * direction, 1, 0.34, 1], -direction * 0.096);
       // Starting 10% from one edge, sweep for half a second and then let go.
       let position = 0.1;
       for (let frame = 1; frame <= 100 && position < 0.9; frame++) {
@@ -105,7 +154,7 @@ test("strokes cover gaps between samples, respond to speed, and can redirect a c
   flow.advance(pointer(x - 170, { y: 315, dx: -340 }), 1000, 500);
   assert.ok(flow.state[2] < 0);
   assert.ok(flow.state[0] * 1000 < x);
-  assert.equal(flow.state[3], 0);
+  assert.ok(Math.abs(flow.state[3]) < 1e-6);
 });
 
 test("particle momentum is consistent across frame rates", () => {

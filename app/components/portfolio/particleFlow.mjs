@@ -1,77 +1,99 @@
-// Surface currents travel farther across the view than into the foreshortened
-// depth axis. Drag slows a pushed particle without pulling it back to its row.
-const HORIZONTAL_DRAG = 1.05;
-const DEPTH_DRAG = 1.8;
+const CAMERA_HEIGHT = 0.59;
 
 function wrap(value, start, size) {
   return value - size * Math.floor((value - start) / size);
 }
 
-export default function createParticleFlow(points, direction = 0) {
-  // Surface coordinates (horizontal fraction, depth), then velocity in CSS px/s.
+export default function createParticleFlow(points, current = 0, span = 1) {
+  // State holds surface coordinates and velocity relative to the moving water.
+  // A disturbed particle also carries the patch of swell it came from (x, z,
+  // influence), so crossing a ridge doesn't force it onto that ridge.
   const state = new Float32Array(points.length);
+  const material = new Float32Array(points.length / 4 * 3);
+  const drift = current / (2 * CAMERA_HEIGHT * span);
   for (let i = 0; i < points.length; i += 4) {
     state[i] = 0.5 + 0.5 * points[i] / points[i + 1];
-    state[i + 1] = 0.59 / points[i + 1];
+    state[i + 1] = CAMERA_HEIGHT / points[i + 1];
   }
-  let moving = false;
+  let moving = false, materialChanged = false;
 
   function advance(pointer, width, height, scroll = 0) {
     const { dt, dx, dy, x, y, radius } = pointer;
     const distance = Math.hypot(dx, dy);
-    if (!dt || !width || !height || (!direction && !distance && !moving)) return false;
+    if (!dt || !width || !height || (!current && !distance && !moving)) return false;
 
-    const decayX = Math.exp(-HORIZONTAL_DRAG * dt);
-    const decayY = Math.exp(-DEPTH_DRAG * dt);
-    const travelX = (1 - decayX) / HORIZONTAL_DRAG;
-    const travelY = (1 - decayY) / DEPTH_DRAG;
-    const reachSq = (radius * 0.62) ** 2;
+    materialChanged = moving || distance > 0;
+    if (!materialChanged) {
+      // In calm water only the common current moves, leaving material untouched.
+      for (let i = 0; i < state.length; i += 4) {
+        state[i] = wrap(state[i] + drift * state[i + 1] * dt, -0.08, 1.16);
+      }
+      return true;
+    }
+
+    const reach = radius * 0.74;
     const pressed = radius > 165;
-    // Use the speed of the stroke, with a viewport-relative limit for flicks.
-    const speed = Math.min(1 / dt, width * 1.5 / Math.max(1, distance));
-    const pushX = dx * speed * (pressed ? 1.16 : 1);
-    const pushY = dy * (pressed ? 620 : 500) / (distance + 420 * dt);
-    const invLengthSq = distance ? 1 / (distance * distance) : 0;
+    const speed = Math.min(distance / dt, width * 1.5) * (pressed ? 1.16 : 1);
+    const depthSpeed = (pressed ? 620 : 500) * distance / (distance + 420 * dt);
+    const tx = distance ? dx / distance : 0, ty = distance ? dy / distance : 0;
+    const release = Math.exp(-dt * 3.2);
     moving = false;
-    for (let i = 0; i < state.length; i += 4) {
+    for (let i = 0, m = 0; i < state.length; i += 4, m += 3) {
       const u = state[i], depth = state[i + 1];
       const oldX = state[i + 2], oldY = state[i + 3];
       let vx = oldX, vy = oldY;
-      // The scatter above the mean surface catches the direct push. Water
-      // underneath still rolls with the swell and carries the pressure wave.
-      if (distance && points[i + 2] >= 0) {
-        // Sample short strokes at mid-step and sweep the full path on fast flicks.
-        const px = u * width - x + oldX * dt * 0.5;
-        const py = (0.04 + depth * (1 + scroll / 0.59)) * height - y + oldY * dt * 0.5;
-        const t = distance < 0.25 * radius ? 0.5 : Math.max(0, Math.min(1, -(px * dx + py * dy) * invLengthSq));
-        const r2 = (px + t * dx) ** 2 + (py + t * dy) ** 2;
-        if (r2 < reachSq) {
-          const mobility = 0.62 + 0.76 * points[i + 2];
-          const weight = (1 - r2 / reachSq) ** 2;
-          const coupling = 1 - Math.exp(-distance * weight * mobility / 24);
-          vx += (pushX * mobility - vx) * coupling;
-          vy += (pushY * mobility - vy) * coupling;
+      const waterSpeed = drift * depth;
+      // Exposed foam has more inertia than submerged points. Every point
+      // responds to the stroke, with no fixed division into two populations.
+      const exposure = Math.min(1, Math.max(0, points[i + 2] * 1.6 + 0.5));
+      if (distance) {
+        // Evaluate the stroke at mid-step, sweeping its length on fast flicks.
+        const px = u * width - x + (oldX + waterSpeed * width) * dt * 0.5;
+        const py = (0.04 + depth * (1 + scroll / CAMERA_HEIGHT)) * height - y + oldY * dt * 0.5;
+        const t = distance < reach * 0.35 ? 0.5 : Math.max(0, Math.min(1, -(px * tx + py * ty) / distance));
+        const rx = (px + t * dx) / reach, ry = (py + t * dy) / reach;
+        const edge = 1 - rx * rx - ry * ry;
+        if (edge > 0) {
+          // Roll the sides of the jet around the cursor. Limit the tangential
+          // impulse so it can deflect the flow without reversing the stroke.
+          const curl = 4 * (tx * ry - ty * rx) / (1 + 3 * (rx * rx + ry * ry));
+          const mobility = 0.17 + 0.83 * exposure;
+          const coupling = 1 - Math.exp(-distance * edge * edge * mobility / 22);
+          vx += ((tx - ry * curl) * speed * mobility - vx) * coupling;
+          vy += ((ty + rx * curl) * depthSpeed * mobility - vy) * coupling;
         }
       }
 
-      // Nearer water travels faster in projection. Keep drifting in the last
-      // pushed direction, even if it runs against the prevailing current.
-      const drift = direction ? (Math.sign(vx) || direction) * width * (0.012 + 0.043 * depth) : 0;
-      if (!vx) vx = drift;
-      // Apply the impulse at mid-step, including the distance already
-      // travelled before the pointer reached this particle.
-      const nextU = u + (drift * dt + ((oldX + vx) * 0.5 - drift) * travelX) / width;
-      state[i] = wrap(nextU, -0.08, 1.16);
-      state[i + 1] = wrap(depth + (oldY + vy) * 0.5 * travelY / height, 0.19, 0.92);
-      // Preserve momentum across the hidden margin so water can flow back
-      // in upstream without accumulating at either edge.
-      const coasting = (vx - drift) ** 2 + vy * vy > 6.25;
-      state[i + 2] = coasting ? drift + (vx - drift) * decayX : drift;
+      if (!vx && !vy && !material[m + 2]) {
+        state[i] = wrap(u + waterSpeed * dt, -0.08, 1.16);
+        continue;
+      }
+
+      // Only the induced velocity dissipates. There is no force pulling a
+      // parcel back to its previous coordinates or locking in a second current.
+      const dragX = 1.05 + 3 * (1 - exposure);
+      const dragY = 1.8 + 2 * (1 - exposure);
+      const decayX = Math.exp(-dragX * dt), decayY = Math.exp(-dragY * dt);
+      const du = (oldX + vx) * 0.5 * (1 - decayX) / (width * dragX);
+      const dv = (oldY + vy) * 0.5 * (1 - decayY) / (height * dragY);
+      state[i] = wrap(u + waterSpeed * dt + du, -0.08, 1.16);
+      state[i + 1] = wrap(depth + dv, 0.19, 0.92);
+      const coasting = vx * vx + vy * vy > 6.25;
+      state[i + 2] = coasting ? vx * decayX : 0;
       state[i + 3] = coasting ? vy * decayY : 0;
-      moving ||= coasting;
+
+      if (material[m + 2] < 0.08) {
+        material[m + 1] = CAMERA_HEIGHT / depth;
+        material[m] = (2 * u - 1) * span * material[m + 1];
+      }
+      material[m] += current * dt;
+      const energy = Math.min(1, Math.abs(vx) / width * 3 + Math.abs(vy) / height * 2);
+      const influence = Math.max(energy, material[m + 2] * release);
+      material[m + 2] = influence > 0.005 ? influence : 0;
+      moving ||= coasting || material[m + 2] > 0;
     }
     return true;
   }
 
-  return { state, advance };
+  return { state, material, advance, get materialChanged() { return materialChanged; } };
 }

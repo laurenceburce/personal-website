@@ -31,13 +31,13 @@ const vertexSource = `
 #if __VERSION__ >= 300
   in vec4 particle;
   in vec4 flow;
+  in vec3 material;
   out vec4 tint;
-  out float stretch;
 #else
   attribute vec4 particle;
   attribute vec4 flow;
+  attribute vec3 material;
   varying vec4 tint;
-  varying float stretch;
 #endif
   uniform float scale, span, light, wake;
   uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
@@ -62,11 +62,8 @@ const vertexSource = `
     return dot(wave.xy, position) + wave.z;
   }
 
-  void main() {
-    float depth = flow.y;
-    float z = 0.59 / depth;
-    float u = 2.0 * flow.x - 1.0;
-    vec2 point = vec2(u * z * span, z);
+  // Horizontal orbit, elevation and light all belong to the same parcel.
+  vec4 surfaceAt(vec2 point) {
     float bend = waves[4].w * sin(phase(waves[4], point));
     float swellPhase = phase(waves[0], point) + bend;
     float swell = sin(swellPhase);
@@ -75,13 +72,28 @@ const vertexSource = `
     float ripplePhase = phase(waves[2], point) + 1.5 * fold;
     float ripple = sin(ripplePhase);
     float height = waves[0].w * swell + waves[1].w * fold + waves[2].w * ripple
-                 + waves[3].w * sin(phase(waves[3], point) + 2.7 * swell)
-                 + 0.008 * particle.z;
+                 + waves[3].w * sin(phase(waves[3], point) + 2.7 * swell);
     // Gerstner displacement along each wave direction. The quarter-cycle
     // offset makes points roll forward at crests and spread out in troughs.
     vec2 orbit = 0.80 * waves[0].w * normalize(waves[0].xy) * cos(swellPhase)
                + 0.46 * waves[1].w * normalize(waves[1].xy) * cos(foldPhase)
                + 0.23 * waves[2].w * normalize(waves[2].xy) * cos(ripplePhase);
+    float band = 0.5 + 0.5 * cos(phase(waves[5], point) + 1.2 * swell + 0.6 * fold);
+    return vec4(orbit, height, band);
+  }
+
+  void main() {
+    float depth = flow.y;
+    float z = 0.59 / depth;
+    float u = 2.0 * flow.x - 1.0;
+    vec4 parcel = surfaceAt(vec2(u * z * span, z));
+    if (material.z > 0.0) {
+      // Carry the original surface shape through a push. Blend elevations,
+      // never coordinates, as the parcel mixes into the surrounding water.
+      parcel = mix(parcel, surfaceAt(material.xy), smoothstep(0.0, 1.0, material.z));
+    }
+    vec2 orbit = parcel.xy;
+    float height = parcel.z + 0.008 * particle.z;
     float forward = z + orbit.y;
     u = (u * z + orbit.x / span) / forward;
     z = forward;
@@ -105,19 +117,17 @@ const vertexSource = `
     float front = smoothstep(3.0, 39.0, lift) * weight;
     float current = smoothstep(0.07, 0.75, length(flow.zw / viewport));
     float glow = current * (0.48 + 0.28 * particle.w) + 0.28 * front;
-    // A short horizontal streak makes fast glints readable between frames.
-    stretch = 1.0 + min(1.45, abs(flow.z) / 850.0) * current / (1.0 + blur);
-    gl_PointSize = (size + blur + 1.5 * glow) * scale * stretch;
+    gl_PointSize = (size + blur + 1.5 * glow) * scale;
     float crest = smoothstep(-0.10, 0.135, height);
     float spark = 0.18 + 0.82 * particle.w * particle.w;
-    float band = 0.5 + 0.5 * cos(phase(waves[5], point) + 1.2 * swell + 0.6 * fold);
+    float band = parcel.w;
     float power = spark * (0.32 + 0.87 * crest) * (0.18 + waves[5].w * band * band);
     // Keep individual glints visible as the current carries them through troughs.
     power += 0.48 * current * spark * spark;
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= (1.0 - 0.48 * farBlur) * smoothstep(0.19, 0.215, depth);
     power *= 1.0 - smoothstep(0.55, 0.58, abs(flow.x - 0.5));
-    power *= (1.0 + 0.8 * glow + 0.85 * front) / stretch;
+    power *= 1.0 + 0.6 * glow + 0.85 * front;
     vec3 cyan = mix(vec3(0.025, 0.38, 0.82), vec3(0.14, 0.98, 1.0), crest);
     vec3 teal = mix(vec3(0.06, 0.33, 0.60), vec3(0.0, 0.60, 0.65), crest);
     tint = vec4(mix(cyan, teal, light), power);
@@ -128,16 +138,13 @@ const fragmentSource = `
   precision mediump float;
 #if __VERSION__ >= 300
   in vec4 tint;
-  in float stretch;
   out vec4 color;
 #else
   varying vec4 tint;
-  varying float stretch;
   #define color gl_FragColor
 #endif
   void main() {
     vec2 d = gl_PointCoord * 2.0 - 1.0;
-    d.y *= stretch;
     float r = dot(d, d);
     float alpha = tint.a * (exp(-4.8 * r) + 0.08 * max(0.0, 1.0 - r));
     color = vec4(tint.rgb * alpha, alpha);
@@ -179,7 +186,7 @@ function waterTexture(gl, webgl2) {
   };
 }
 
-function createWebGL(canvas, direction) {
+function createWebGL(canvas, currentSpeed) {
   // Keep the last frame visible after a resize when reduced motion stops drawing.
   const options = { antialias: false, depth: false, preserveDrawingBuffer: true };
   const gl = canvas.getContext("webgl2", options) || canvas.getContext("webgl", options);
@@ -206,18 +213,18 @@ function createWebGL(canvas, direction) {
   const light = uniform("light");
   const water = waterTexture(gl, webgl2);
   const waterGrid = uniform("waterGrid");
-  const buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  const particle = gl.getAttribLocation(program, "particle");
-  gl.enableVertexAttribArray(particle);
-  gl.vertexAttribPointer(particle, 4, gl.FLOAT, false, 0, 0);
+  function attribute(name, size) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    const location = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+    return buffer;
+  }
+  const buffer = attribute("particle", 4);
+  const flowBuffer = attribute("flow", 4);
+  const materialBuffer = attribute("material", 3);
   gl.enable(gl.BLEND);
-
-  const flowBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);
-  const flow = gl.getAttribLocation(program, "flow");
-  gl.enableVertexAttribArray(flow);
-  gl.vertexAttribPointer(flow, 4, gl.FLOAT, false, 0, 0);
   let current;
   let width, height;
   return {
@@ -232,9 +239,11 @@ function createWebGL(canvas, direction) {
       if (current?.state.length !== points.length) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
         gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
-        current = createParticleFlow(points, direction);
+        current = createParticleFlow(points, currentSpeed, span);
         gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, current.state, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, materialBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, current.material, gl.DYNAMIC_DRAW);
       }
     },
     draw(pattern, offset, isLight, pointer) {
@@ -242,6 +251,10 @@ function createWebGL(canvas, direction) {
       if (current.advance(pointer, width, height, offset)) {
         gl.bindBuffer(gl.ARRAY_BUFFER, flowBuffer);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.state);
+        if (current.materialChanged) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, materialBuffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.material);
+        }
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform4fv(waves, pattern);
@@ -253,6 +266,7 @@ function createWebGL(canvas, direction) {
     },
     dispose() {
       water.dispose();
+      gl.deleteBuffer(materialBuffer);
       gl.deleteBuffer(flowBuffer);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
@@ -297,8 +311,7 @@ export default function createWave(host) {
   const sample = createWavePattern();
   let pattern = sample(0);
   let canvas = document.createElement("canvas");
-  // Positive phase advances toward the negative wave vector.
-  let renderer = createWebGL(canvas, -Math.sign(pattern[0]));
+  let renderer = createWebGL(canvas, sample.current);
   let points, scale, span, compact, lastTheme;
   function resize() {
     const { clientWidth: width, clientHeight: height } = host;
