@@ -74,7 +74,8 @@ export default function useHeroMotion(theme) {
       });
       lede.style.translate = still ? "" : `${shift * a * 0.36}px ${(rise + 3 * y) * a * 0.42}px`;
       role.style.translate = still ? "" : `${shift * a * 0.62}px ${(rise + 4 * y) * a * 0.68}px`;
-      wave.draw(t, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light, pointer);
+      // Elapsed time pauses in reduced motion so the current waves stay in place.
+      wave.draw(elapsed, x * 0.032 * a, (y * 0.018 + scroll * 0.13) * a, light, pointer);
       notifyMagnifier("hero");
     }
 

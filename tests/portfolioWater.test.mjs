@@ -1,6 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import createWaterSurface from "../app/components/portfolio/waterSurface.mjs";
+import createWavePattern from "../app/components/portfolio/wavePattern.mjs";
+
+test("each visit can have different waves, but repainting a paused frame keeps its shape", () => {
+  const sample = createWavePattern(() => 0.2);
+  const initial = sample(0).slice();
+  const other = createWavePattern(() => 0.8)(0);
+  assert.notEqual(initial[0], other[0]); // direction
+  assert.notEqual(initial[1], other[1]); // spacing
+  assert.notEqual(initial[2], other[2]); // phase
+  assert.notEqual(initial[3], other[3]); // height
+  assert.deepEqual(sample(0), initial);
+});
+
+test("new wave shapes blend in continuously after the initial targets are reached", () => {
+  let value = 0.5; // The first transition lasts 18 seconds.
+  const sample = createWavePattern(() => value);
+  const initial = sample(0).slice();
+  value = 0.9;
+  const before = sample(17.999).slice();
+  const after = sample(18.001);
+  assert.ok(after.every((v, i) => Math.abs(v - before[i]) < 0.005));
+  const later = sample(30);
+  assert.notEqual(later[0], initial[0]);
+  assert.notEqual(later[3], initial[3]);
+  assert.ok(later.every(Number.isFinite));
+});
 
 const pointer = (x, overrides) => ({
   active: true, strength: 1, radius: 165, x, y: 175, dt: 1 / 60, ...overrides

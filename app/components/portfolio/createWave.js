@@ -1,12 +1,11 @@
 import createWaterSurface from "./waterSurface.mjs";
+import createWavePattern from "./wavePattern.mjs";
 
-// All points live on a surface in camera space. The same seeds are used for
-// both themes, reduced motion and the Canvas 2D fallback.
-function generatePoints(compact) {
+// Reuse this visit's scatter when switching between compact and wide layouts.
+function generatePoints(compact, seed) {
   const rows = compact ? 96 : 144;
   const columns = compact ? 228 : 512;
   const points = new Float32Array(rows * columns * 4);
-  let seed = 713;
   function random() {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
     return seed / 4294967296;
@@ -37,7 +36,8 @@ const vertexSource = `
   attribute vec4 particle;
   varying vec4 tint;
 #endif
-  uniform float time, scale, span, light, dt, activePointer;
+  uniform float scale, span, light, dt, activePointer;
+  uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
   uniform vec2 eye, viewport;
   uniform vec4 cursor;
   uniform sampler2D water;
@@ -81,15 +81,19 @@ const vertexSource = `
 #endif
   }
 
+  float phase(vec4 wave, vec2 position) {
+    return dot(wave.xy, position) + wave.z;
+  }
+
   void main() {
     float z = particle.y;
-    float x = particle.x * span;
-    float drift = x + 0.10 * time;
-    float swell = sin(3.8 * drift + 3.0 * z + 0.48 * sin(3.9 * z - time * 0.43));
-    float fold = sin(6.8 * x - 5.3 * z + 0.61 * time + 1.18 * swell);
-    float ripple = sin(11.0 * drift + 11.0 * z + 1.5 * fold);
-    float height = 0.072 * swell + 0.045 * fold + 0.022 * ripple
-                 + 0.008 * sin(23.0 * x - 19.0 * z + time + 2.7 * swell)
+    vec2 point = vec2(particle.x * span, z);
+    float bend = waves[4].w * sin(phase(waves[4], point));
+    float swell = sin(phase(waves[0], point) + bend);
+    float fold = sin(phase(waves[1], point) + 1.18 * swell);
+    float ripple = sin(phase(waves[2], point) + 1.5 * fold);
+    float height = waves[0].w * swell + waves[1].w * fold + waves[2].w * ripple
+                 + waves[3].w * sin(phase(waves[3], point) + 2.7 * swell)
                  + 0.008 * particle.z;
     float depth = 0.59 / z;
     float u = (particle.x - eye.x) / z;
@@ -124,8 +128,8 @@ const vertexSource = `
     gl_PointSize = (size + blur + 1.8 * glow) * scale;
     float crest = smoothstep(-0.10, 0.135, height);
     float spark = 0.18 + 0.82 * particle.w * particle.w;
-    float band = 0.5 + 0.5 * cos(73.0 * z + 1.2 * swell + 0.6 * fold - 0.65 * time);
-    float power = spark * (0.32 + 0.87 * crest) * (0.18 + 1.7 * band * band);
+    float band = 0.5 + 0.5 * cos(phase(waves[5], point) + 1.2 * swell + 0.6 * fold);
+    float power = spark * (0.32 + 0.87 * crest) * (0.18 + waves[5].w * band * band);
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= 1.0 - 0.48 * farBlur;
     power *= 1.0 + 0.65 * glow + 0.55 * front;
@@ -209,7 +213,7 @@ function createWebGL(canvas) {
   }
   gl.useProgram(program);
   const uniform = name => gl.getUniformLocation(program, name);
-  const time = uniform("time");
+  const waves = uniform("waves[0]");
   const eye = uniform("eye");
   const cursor = uniform("cursor");
   const activePointer = uniform("activePointer");
@@ -248,10 +252,10 @@ function createWebGL(canvas) {
         }
       }
     },
-    draw(t, x, y, isLight, pointer) {
+    draw(pattern, x, y, isLight, pointer) {
       water.update(pointer);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform1f(time, t);
+      gl.uniform4fv(waves, pattern);
       gl.uniform2f(eye, x, y);
       gl.uniform4f(cursor, pointer.x, pointer.y, pointer.radius, pointer.strength);
       gl.uniform1f(activePointer, pointer.active ? 1 : 0);
@@ -287,19 +291,28 @@ function createWebGL(canvas) {
 }
 
 // A still, layered point field for devices without hardware acceleration.
-function drawFallback(canvas, points, span, scale, light) {
+function drawFallback(canvas, points, span, scale, light, waves) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width, height } = canvas;
   ctx.clearRect(0, 0, width, height);
   ctx.globalCompositeOperation = light ? "source-over" : "lighter";
   ctx.fillStyle = light ? "#007586" : "#14d5ff";
+  const phase = (layer, x, z) => {
+    const i = layer * 4;
+    return waves[i] * x + waves[i + 1] * z + waves[i + 2];
+  };
+  const amplitude = layer => waves[layer * 4 + 3];
   for (let i = 0; i < points.length; i += 4) {
     const x = points[i] * span;
     const z = points[i + 1];
     const depth = 0.59 / z;
-    const h = 0.11 * Math.sin(3.8 * x + 3 * z) + 0.06 * Math.sin(6.8 * x - 5.3 * z)
-      + 0.025 * Math.sin(11 * x + 11 * z) + 0.012 * points[i + 2];
+    const bend = amplitude(4) * Math.sin(phase(4, x, z));
+    const swell = Math.sin(phase(0, x, z) + bend);
+    const fold = Math.sin(phase(1, x, z) + 1.18 * swell);
+    const ripple = Math.sin(phase(2, x, z) + 1.5 * fold);
+    const h = amplitude(0) * swell + amplitude(1) * fold + amplitude(2) * ripple
+      + amplitude(3) * Math.sin(phase(3, x, z) + 2.7 * swell) + 0.008 * points[i + 2];
     const blur = Math.max(0, depth - 0.54, 0.36 - depth) * 12;
     ctx.globalAlpha = (0.45 + 2 * h) * points[i + 3] / (1 + blur * blur);
     ctx.beginPath();
@@ -310,6 +323,9 @@ function drawFallback(canvas, points, span, scale, light) {
 }
 
 export default function createWave(host) {
+  const seed = Math.floor(Math.random() * 4294967296);
+  const sample = createWavePattern();
+  let pattern = sample(0);
   let canvas = document.createElement("canvas");
   let renderer = createWebGL(canvas);
   let points, scale, span, compact, lastTheme;
@@ -317,7 +333,7 @@ export default function createWave(host) {
     const { clientWidth: width, clientHeight: height } = host;
     if (compact !== (width <= 740)) {
       compact = width <= 740;
-      points = generatePoints(compact);
+      points = generatePoints(compact, seed);
     }
     scale = Math.min(window.devicePixelRatio, 2, 2400 / width);
     span = compact ? 0.62 : 1;
@@ -328,8 +344,10 @@ export default function createWave(host) {
   }
   function draw(t, x, y, light, pointer) {
     if (!points) return;
-    if (renderer) renderer.draw(t, x, y, light, pointer);
-    else if (lastTheme !== light) drawFallback(canvas, points, span, scale, light);
+    if (renderer) {
+      pattern = sample(t);
+      renderer.draw(pattern, x, y, light, pointer);
+    } else if (lastTheme !== light) drawFallback(canvas, points, span, scale, light, pattern);
     lastTheme = light;
   }
   function fallback() {
