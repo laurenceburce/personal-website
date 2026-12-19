@@ -3,7 +3,8 @@ import createParticleFlow from "./particleFlow.mjs";
 import createWaterSurface from "./waterSurface.mjs";
 import createWavePattern from "./wavePattern.mjs";
 
-const SPLASH_SECONDS = 0.42;
+const SPLASH_SECONDS = 0.64;
+const SPLASH_POINTS = 192;
 
 // Reuse this visit's scatter when switching between compact and wide layouts.
 function generatePoints({ rows, columns }, seed) {
@@ -84,19 +85,37 @@ const vertexSource = `
 
   void main() {
     if (splash.w > 0.0) {
-      // Reuse the foam seeds and soft point sprites for a few airborne drops.
+      // Split the existing foam seeds between the spray and the lower rim
+      // of displaced water. Both spread in the same perspective as the sea.
       float t = splash.z;
-      float seed = particle.z + 0.5;
+      float seed = fract(2.0 * particle.z);
+      float grain = fract(particle.x * 73.17 + splash.w);
       float angle = splash.w + 6.283185 * particle.w;
-      float flight = mix(0.23, ${SPLASH_SECONDS}, seed);
-      float radius = 4.0 + t * (105.0 - 48.0 * seed);
-      vec2 offset = radius * vec2(cos(angle), 0.38 * sin(angle));
-      offset.y -= 680.0 * t * (flight - t);
+      vec2 direction = vec2(cos(angle), 0.38 * sin(angle));
+      vec2 offset;
+      float alpha;
+      if (particle.z < 0.0) {
+        // Stagger takeoff. The tallest drops stay near the centre while
+        // the shorter arcs fan out and fall back into the expanding rim.
+        float age = max(0.0, t - 0.05 * grain);
+        float flight = mix(0.26, ${SPLASH_SECONDS} - 0.05, seed);
+        float speed = (195.0 - 108.0 * seed) * (0.66 + 0.7 * fract(particle.y * 53.31 + splash.w));
+        offset = direction * (6.0 + 7.0 * grain + age * speed);
+        offset.y -= 715.0 * age * (flight - age);
+        gl_PointSize = (4.8 + 4.6 * grain * grain) * scale;
+        alpha = smoothstep(0.0, 0.055, age) * (1.0 - smoothstep(0.72 * flight, flight, age));
+      } else {
+        float radius = 10.0 + t * (165.0 - 65.0 * t);
+        offset = direction * (radius + (seed - 0.5) * (8.0 + 18.0 * t));
+        offset.y -= 5.0 * grain * (1.0 - smoothstep(0.0, 0.32, t));
+        gl_PointSize = (3.2 + 3.8 * grain) * scale;
+        alpha = (0.32 + 0.55 * grain) * (1.0 - smoothstep(0.14, ${SPLASH_SECONDS}, t));
+        alpha *= 0.45 + 0.55 * smoothstep(0.0, 0.08, t);
+      }
       vec2 position = splash.xy + offset / viewport;
       gl_Position = vec4(position * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-      gl_PointSize = (3.8 + 2.6 * seed) * scale;
-      vec3 color = mix(vec3(0.34, 0.98, 1.0), vec3(0.0, 0.52, 0.62), light);
-      tint = vec4(color, 1.0 - smoothstep(0.55 * flight, flight, t));
+      vec3 color = mix(vec3(0.52, 0.99, 1.0), vec3(0.0, 0.40, 0.52), light);
+      tint = vec4(color, alpha);
       return;
     }
     vec2 position = flow.xy;
@@ -286,7 +305,7 @@ function createWebGL(canvas, currentSpeed) {
         for (let i = splashes.length - 1; i >= 0; i--) {
           const tap = splashes[i];
           gl.uniform4f(splash, tap.x, tap.y, tap.age, tap.angle);
-          gl.drawArrays(gl.POINTS, 0, 22);
+          gl.drawArrays(gl.POINTS, 0, SPLASH_POINTS);
           tap.age += pointer.dt;
           if (tap.age >= SPLASH_SECONDS) splashes.splice(i, 1);
         }

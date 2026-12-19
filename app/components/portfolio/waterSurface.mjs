@@ -103,12 +103,12 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   // The pressure solver carries the ripple out without launching a swipe.
   function splash(x, y, scroll = 0) {
     const cx = BORDER + x / cell, cy = BORDER + surfaceY(y, scroll) / cell;
-    const radius = 2; // grid cells, or 16 CSS pixels on phones
+    const radius = 2.75; // grid cells, or 22 CSS pixels on phones
     const reach = 3 * radius;
     for (let j = Math.max(1, Math.ceil(cy - reach)); j <= Math.min(rows - 2, cy + reach); j++) {
       for (let i = Math.max(1, Math.ceil(cx - reach)); i <= Math.min(cols - 2, cx + reach); i++) {
         const r2 = ((i - cx) ** 2 + (j - cy) ** 2) / (radius * radius);
-        lift[j * cols + i] += 26 * (r2 - 1) * Math.exp(-r2);
+        lift[j * cols + i] += 44 * (r2 - 1) * Math.exp(-r2);
       }
     }
     active = modified = true;

@@ -254,19 +254,21 @@ test("a fixed simulation step keeps motion consistent across frame rates", () =>
   }
 });
 
-test("a phone tap sends a small ripple out in all directions without launching a travelling crest", () => {
+test("a phone tap rebounds and sends a visible ripple in all directions without launching a travelling crest", () => {
   const water = createWaterSurface(390, 450);
   const idle = pointer(0, { active: false, strength: 0 });
   const x = 192, y = 240;
-  const ring = [[56, 0], [-56, 0], [0, 56], [0, -56]];
+  const ring = [[80, 0], [-80, 0], [0, 80], [0, -80]];
   water.splash(x, y);
   water.advance(idle);
-  assert.ok(water.sample(x, y).lift < -10);
+  assert.ok(water.sample(x, y).lift < -25);
   for (const [dx, dy] of ring) assert.ok(Math.abs(water.sample(x + dx, y + dy).lift) < 0.1);
 
-  for (let i = 1; i < 18; i++) water.advance(idle);
-  for (const [dx, dy] of ring) assert.ok(water.sample(x + dx, y + dy).lift > 1);
-  assert.ok(Math.abs(water.sample(x, y).lift) < 0.1);
+  for (let i = 1; i < 6; i++) water.advance(idle);
+  assert.ok(water.sample(x, y).lift > 20);
+  for (let i = 6; i < 24; i++) water.advance(idle);
+  for (const [dx, dy] of ring) assert.ok(water.sample(x + dx, y + dy).lift > 1.5);
+  assert.ok(Math.abs(water.sample(x, y).lift) < 0.25);
   assert.equal(water.fronts.length, 0);
   for (let i = 0; i < 120 && water.active; i++) water.advance(idle);
   assert.equal(water.active, false);
