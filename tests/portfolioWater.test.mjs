@@ -265,17 +265,36 @@ test("a tap ripple rolls through the surface slowly and is foreshortened in dept
   assert.ok(ripple(0, 0) > 1);
   // At 0.4 s the same crest has travelled farther sideways than in depth.
   for (const side of [-1, 1]) {
-    assert.ok(ripple(side * 46, 0) > 7);
+    assert.ok(ripple(side * 58, 0) > 7);
     assert.ok(ripple(0, side * 15) > 5);
     assert.ok(Math.abs(ripple(0, side * 46)) < 0.1);
-    assert.ok(Math.abs(ripple(side * 80, 0)) < 0.1);
+    assert.ok(Math.abs(ripple(side * 100, 0)) < 0.1);
   }
   for (let i = 24; i < 48; i++) water.advance(idle);
-  assert.ok(ripple(80, 0) > 4);
+  assert.ok(ripple(100, 0) > 4);
   assert.equal(water.fronts.length, 0);
   for (let i = 0; i < 120 && water.active; i++) water.advance(idle);
   assert.equal(water.active, false);
-  assert.equal(ripple(80, 0), 0);
+  assert.equal(ripple(100, 0), 0);
+});
+
+test("wider screens extend the ripple sideways while preserving its depth and duration", () => {
+  const idle = pointer(0, { active: false });
+  const phone = createWaterSurface(390, 450);
+  const desktop = createWaterSurface(1920, 450);
+  for (const water of [phone, desktop]) {
+    water.splash(0.5, 0.5);
+    for (let i = 0; i < 48; i++) water.advance(idle);
+  }
+  assert.ok(phone.sample(195 + 130, 243).ripple < 1);
+  assert.ok(desktop.sample(960 + 130, 243).ripple > 4);
+  assert.equal(desktop.sample(960, 272).ripple, phone.sample(195, 272).ripple);
+  for (let i = 0; i < 60; i++) {
+    phone.advance(idle);
+    desktop.advance(idle);
+    assert.equal(desktop.active, phone.active);
+  }
+  assert.equal(desktop.active, false);
 });
 
 test("ripples drift with the water and displace existing foam without breaking the swell", () => {
@@ -283,7 +302,7 @@ test("ripples drift with the water and displace existing foam without breaking t
   const z = 0.59 / depth;
   for (const current of [-0.096, 0.096]) {
     const water = createWaterSurface(width, height, current, span);
-    const flow = createParticleFlow([2 * 46 * z / width, z, 0, 1], current, span);
+    const flow = createParticleFlow([2 * 58 * z / width, z, 0, 1], current, span);
     const idle = pointer(0, { active: false });
     const step = () => {
       water.advance(idle);
@@ -297,7 +316,7 @@ test("ripples drift with the water and displace existing foam without breaking t
     for (let i = 24; i < 48; i++) step();
     const drift = width * current * 0.8 / (2 * span * z);
     for (const side of [-1, 1]) {
-      const x = width / 2 + side * 80;
+      const x = width / 2 + side * 100;
       assert.ok(water.sample(x + drift, 243).ripple > 4);
       assert.ok(water.sample(x, 243).ripple < 2);
     }

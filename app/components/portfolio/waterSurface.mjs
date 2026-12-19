@@ -34,6 +34,8 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   const continuity = depth * STEP / cell;
   const spread = Math.min(72, Math.max(38, width * 0.048));
   const drift = width * current / (2 * 0.59 * span);
+  // Widen the ripple across the water, keeping its depth and timing intact.
+  const rippleWidth = Math.min(1.65, 1.25 + Math.max(0, width - 740) / 3000);
   let modified = Boolean(previous?.modified && previous.width && previous.height && width && height);
   let pendingX = 0, pendingY = 0, remainder = 0, active = waves.fronts.length > 0;
 
@@ -102,7 +104,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     return (y - height * 0.04) / (1 + scroll / 0.59) + height * 0.04;
   }
 
-  // The renderer supplies the water parcel under the finger, before projection.
+  // The renderer supplies the water parcel under the pointer, before projection.
   function splash(u, depth) {
     taps.push({ u, depth, age: 0 });
     advanceRipples(0);
@@ -138,7 +140,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
       const dz = (1 - ratio) * height * DEPTH_SCALE;
       if (Math.abs(dz) > tap.radius + 3 * tap.band) continue;
       const dx = (x - width / 2) * ratio - tap.cx;
-      const distance = Math.sqrt(dx * dx + dz * dz);
+      const distance = Math.sqrt((dx / rippleWidth) ** 2 + dz * dz);
       const phase = (distance - tap.radius) / tap.band;
       if (phase > 3 || phase < -5) continue;
       // Water moves out with the crest and back through its trailing

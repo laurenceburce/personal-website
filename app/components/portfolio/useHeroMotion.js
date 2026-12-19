@@ -4,10 +4,10 @@ import { isMagnifierView, MAGNIFIER_READY, notifyMagnifier } from "./magnifierSy
 
 const WAVE_HOLD_MS = 220;
 const TAP_MS = 320;
-const TAP_RADIUS = 8;
 
 function withinTapRadius(input, event) {
-  return Math.hypot(event.clientX - input.x, event.clientY - input.y) <= TAP_RADIUS;
+  const radius = input.touch ? 8 : 4;
+  return Math.hypot(event.clientX - input.x, event.clientY - input.y) <= radius;
 }
 
 export default function useHeroMotion(theme) {
@@ -119,9 +119,10 @@ export default function useHeroMotion(theme) {
     function follow(event) {
       if (!visible || still) return;
       const touch = event.pointerType === "touch";
+      const down = event.type === "pointerdown";
       if (!event.isPrimary) {
         // Give a second finger to the browser for pinch zoom.
-        if (touch && event.type === "pointerdown") input = null;
+        if (touch && down) input = null;
         return;
       }
       const target = touch ? field : section;
@@ -129,17 +130,18 @@ export default function useHeroMotion(theme) {
         reset();
         return;
       }
-      if (!input || input.released || input.id !== event.pointerId) {
+      // Start a click at the press, even when the mouse was already hovering.
+      if (down || !input || input.released || input.id !== event.pointerId) {
         // Touch pointers implicitly capture their starting element. Don't
         // start a stroke halfway through a scroll or after a pinch.
-        if (touch && event.type !== "pointerdown") return;
-        input = { id: event.pointerId, lastX: event.clientX, lastY: event.clientY };
-        if (touch) {
-          input.touchStart = event.timeStamp;
-          input.tap = field.contains(event.target);
-        }
+        if (touch && !down) return;
+        input = {
+          id: event.pointerId, lastX: event.clientX, lastY: event.clientY,
+          touch, started: event.timeStamp,
+          tap: down && event.button === 0 && field.contains(event.target)
+        };
       } else if (input.tap) {
-        // Ignore fingertip jitter until a drag starts. A return stroke that
+        // Ignore small movements until a drag starts. A return stroke that
         // ends where it began must still count as a drag.
         if (withinTapRadius(input, event)) return;
         input.tap = false;
@@ -152,10 +154,10 @@ export default function useHeroMotion(theme) {
       targetY = 2 * event.clientY / window.innerHeight - 1;
     }
     function handleTouchMove(event) {
-      if (input?.touchStart == null || event.touches.length !== 1 || !event.cancelable) return;
+      if (!input?.touch || event.touches.length !== 1 || !event.cancelable) return;
       // Decide once, before the browser starts panning. A brief hold lets a
       // vertical stroke start in the water. An immediate vertical swipe scrolls.
-      input.held ??= event.timeStamp - input.touchStart >= WAVE_HOLD_MS;
+      input.held ??= event.timeStamp - input.started >= WAVE_HOLD_MS;
       if (input.held) event.preventDefault();
     }
     function reset() {
@@ -169,13 +171,14 @@ export default function useHeroMotion(theme) {
         reset();
         return;
       }
-      if (input.tap && !input.released && event.timeStamp - input.touchStart <= TAP_MS && withinTapRadius(input, event)) {
+      if (input.tap && !input.released && event.button === 0 && field.contains(event.target) &&
+          event.timeStamp - input.started <= TAP_MS && withinTapRadius(input, event)) {
         const rect = field.getBoundingClientRect();
         wave.splash((input.x - rect.left) / rect.width, (input.y - rect.top) / rect.height);
         pointer.strength = 1;
-        input = null;
-        return;
+        input.pressed = false;
       }
+      input.tap = false;
       // Let the next frame consume any movement just before release.
       if (event.pointerType !== "mouse") reset();
       else input.pressed = false;
