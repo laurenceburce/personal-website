@@ -4,6 +4,8 @@ import createWaveFronts from "./waveFronts.mjs";
 // velocities on the right and bottom faces. Distances are in CSS pixels.
 const STEP = 1 / 60;
 const BORDER = 12;
+const RIPPLE_SECONDS = 1.65;
+const DEPTH_SCALE = 1.5; // foreshortening of the water plane
 
 function interpolate(values, i, cols, x, y) {
   const a = values[i] + x * (values[i + 1] - values[i]);
@@ -19,6 +21,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
   const lift = field(), vx = field(), vy = field(), damping = field();
   const centreX = field(), centreY = field(), elevation = field();
   const waves = createWaveFronts(width, height, previous);
+  const taps = previous?.taps.map(tap => ({ ...tap })) ?? [];
   // Keep the amount of mixing in the moving water after pressure settles.
   // The grid also seeds new particles when the layout changes density.
   const shiftX = field(), shiftY = field(), mixing = field();
@@ -99,19 +102,54 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     return (y - height * 0.04) / (1 + scroll / 0.59) + height * 0.04;
   }
 
-  // A tap displaces water from a small hollow into its surrounding rim.
-  // The pressure solver carries the ripple out without launching a swipe.
-  function splash(x, y, scroll = 0) {
-    const cx = BORDER + x / cell, cy = BORDER + surfaceY(y, scroll) / cell;
-    const radius = 2.75; // grid cells, or 22 CSS pixels on phones
-    const reach = 3 * radius;
-    for (let j = Math.max(1, Math.ceil(cy - reach)); j <= Math.min(rows - 2, cy + reach); j++) {
-      for (let i = Math.max(1, Math.ceil(cx - reach)); i <= Math.min(cols - 2, cx + reach); i++) {
-        const r2 = ((i - cx) ** 2 + (j - cy) ** 2) / (radius * radius);
-        lift[j * cols + i] += 44 * (r2 - 1) * Math.exp(-r2);
+  // The renderer supplies the water parcel under the finger, before projection.
+  function splash(u, depth) {
+    taps.push({ u, depth, age: 0 });
+    advanceRipples(0);
+    modified = true;
+  }
+
+  function advanceRipples(dt) {
+    for (let i = taps.length - 1; i >= 0; i--) {
+      const tap = taps[i];
+      tap.age += dt;
+      if (tap.age >= RIPPLE_SECONDS) {
+        taps.splice(i, 1);
+        continue;
       }
+      const scale = Math.min(1.25, Math.max(0.68, tap.depth / 0.5));
+      tap.cx = (tap.u - 0.5) * width + drift * tap.depth * tap.age;
+      tap.radius = (12 + 82 * tap.age) * scale;
+      tap.band = (13 + 3 * tap.age) * scale;
+      tap.amplitude = 16 * scale * (1 - tap.age / RIPPLE_SECONDS) ** 1.6;
     }
-    active = modified = true;
+  }
+  advanceRipples(0);
+
+  // Sample each parcel directly. Near the horizon the gap between a
+  // crest and trough is smaller than one cell of the pressure grid.
+  function sampleRipples(x, y) {
+    const row = y / height - 0.04;
+    if (row <= 0) return;
+    for (const tap of taps) {
+      // In the water plane X varies with (u - 0.5) / row and Z with
+      // 1 / row. Express both relative to the moving impact row.
+      const ratio = tap.depth / row;
+      const dz = (1 - ratio) * height * DEPTH_SCALE;
+      if (Math.abs(dz) > tap.radius + 3 * tap.band) continue;
+      const dx = (x - width / 2) * ratio - tap.cx;
+      const distance = Math.sqrt(dx * dx + dz * dz);
+      const phase = (distance - tap.radius) / tap.band;
+      if (phase > 3 || phase < -5) continue;
+      // Water moves out with the crest and back through its trailing
+      // hollow. Project that velocity into the same coordinates as flow.
+      const h = tap.amplitude * (Math.exp(-phase * phase)
+        - 0.78 * Math.exp(-((phase + 1.45) ** 2)) + 0.38 * Math.exp(-((phase + 2.9) ** 2)));
+      const velocity = 2.6 * h / (Math.max(distance, cell) * ratio * ratio);
+      reading.ripple += h;
+      reading.vx += velocity * (dx + tap.cx * (1 - ratio));
+      reading.vy += velocity * dz * tap.depth / DEPTH_SCALE;
+    }
   }
 
   function push(x, y, dx, dy, pressed, samples) {
@@ -192,9 +230,11 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
 
   function advance(pointer, scroll = 0) {
     if (!pointer.dt || !width || !height) return false;
+    const rippling = taps.length > 0;
+    if (rippling) advanceRipples(pointer.dt);
     if (!pointer.active && !active) {
       transport(pointer.dt);
-      return false;
+      return rippling;
     }
     waves.advance(pointer, scroll);
     if (pointer.active) {
@@ -205,7 +245,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     }
     remainder += Math.min(pointer.dt, 0.09);
     let steps = Math.floor(remainder / STEP + 1e-8);
-    if (!steps) return false;
+    if (!steps) return rippling;
     remainder -= steps * STEP;
     const dx = pendingX / steps, dy = pendingY / steps;
     const samples = Math.min(16, Math.max(1, Math.ceil(Math.hypot(dx, dy) / spread)));
@@ -235,7 +275,7 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
 
   // Reuse one sample for all particles. The grid extends beyond the visible
   // surface so that wraparound and offscreen points have a defined velocity.
-  const reading = { vx: 0, vy: 0, x: 0, y: 0, lift: 0, turn: 0 };
+  const reading = { vx: 0, vy: 0, x: 0, y: 0, lift: 0, turn: 0, ripple: 0 };
   function sample(x, y, includeShift = true) {
     const u = Math.max(1, Math.min(cols - 2.001, x / cell + BORDER));
     const v = Math.max(1, Math.min(rows - 1.001, y / cell + BORDER));
@@ -247,12 +287,15 @@ export default function createWaterSurface(width, height, current = 0, span = 1,
     reading.y = includeShift ? readMaterial(shiftY, j, u, b) : 0;
     reading.turn = readMaterial(mixing, j, u, b);
     reading.lift = interpolate(elevation, k, cols, a, b);
+    reading.ripple = 0;
+    if (taps.length) sampleRipples(x, y);
     return reading;
   }
 
   return {
     advance, sample, splash, width, height, fronts: waves.fronts, lift, cols, cell, offset: (BORDER + 0.5) * cell,
-    get active() { return active; },
+    taps,
+    get active() { return active || taps.length > 0; },
     get modified() { return modified; }
   };
 }

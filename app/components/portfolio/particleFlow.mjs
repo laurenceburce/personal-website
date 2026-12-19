@@ -12,12 +12,14 @@ export default function createParticleFlow(points, current = 0, span = 1) {
   // Its original piece of the swell travels with it, even when it leaves a jet.
   const state = new Float32Array(points.length);
   const surface = new Float32Array(points.length);
+  const ripple = new Float32Array(points.length / 4);
   const drift = current / (2 * CAMERA_HEIGHT * span);
   for (let i = 0; i < points.length; i += 4) {
     state[i] = 0.5 + 0.5 * points[i] / points[i + 1];
     state[i + 1] = CAMERA_HEIGHT / points[i + 1];
   }
   let moving = false, disturbed = false, surfaceChanged = false, lastWater;
+  let rippling = false, rippleChanged = false;
   let pressure;
 
   function advance(pointer, width, height, scroll = 0, water) {
@@ -36,6 +38,10 @@ export default function createParticleFlow(points, current = 0, span = 1) {
     }
     lastWater = water;
     const sampleSurface = Boolean(water?.active || resized);
+    const hasTaps = Boolean(water?.taps.length);
+    rippleChanged = rippling || hasTaps;
+    if (rippling && !hasTaps) ripple.fill(0);
+    rippling = hasTaps;
     surfaceChanged = disturbed || sampleSurface || moving || distance > 0;
     disturbed = sampleSurface;
     if (surfaceChanged && !disturbed && !moving && !distance) {
@@ -105,6 +111,7 @@ export default function createParticleFlow(points, current = 0, span = 1) {
         }
         surface[i + 2] = local.lift;
         surface[i + 3] = local.turn;
+        if (rippling) ripple[i / 4] = local.ripple;
         // At the horizon the same current covers less screen space. Taper
         // its projected motion so successive pushes cannot empty the back row.
         const perspective = Math.min(1, Math.max(0, (depth - 0.19) / 0.18));
@@ -140,6 +147,7 @@ export default function createParticleFlow(points, current = 0, span = 1) {
         // Incoming water at the opposite edge has no outgoing momentum.
         state[i + 2] = state[i + 3] = 0;
         surface.fill(0, i, i + 4);
+        ripple[i / 4] = 0;
       } else {
         surface[i] += dxWater * width;
         surface[i + 1] += dyWater * height;
@@ -148,5 +156,9 @@ export default function createParticleFlow(points, current = 0, span = 1) {
     return true;
   }
 
-  return { state, surface, advance, get surfaceChanged() { return surfaceChanged; } };
+  return {
+    state, surface, ripple, advance,
+    get surfaceChanged() { return surfaceChanged; },
+    get rippleChanged() { return rippleChanged; }
+  };
 }

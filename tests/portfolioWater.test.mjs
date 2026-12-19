@@ -254,24 +254,57 @@ test("a fixed simulation step keeps motion consistent across frame rates", () =>
   }
 });
 
-test("a phone tap rebounds and sends a visible ripple in all directions without launching a travelling crest", () => {
+test("a tap ripple rolls through the surface slowly and is foreshortened in depth", () => {
   const water = createWaterSurface(390, 450);
   const idle = pointer(0, { active: false, strength: 0 });
-  const x = 192, y = 240;
-  const ring = [[80, 0], [-80, 0], [0, 80], [0, -80]];
-  water.splash(x, y);
-  water.advance(idle);
-  assert.ok(water.sample(x, y).lift < -25);
-  for (const [dx, dy] of ring) assert.ok(Math.abs(water.sample(x + dx, y + dy).lift) < 0.1);
-
-  for (let i = 1; i < 6; i++) water.advance(idle);
-  assert.ok(water.sample(x, y).lift > 20);
+  const ripple = (dx, dy) => water.sample(195 + dx, 243 + dy).ripple;
+  water.splash(0.5, 0.5);
+  for (let i = 0; i < 6; i++) water.advance(idle);
+  assert.ok(ripple(0, 0) < -5);
   for (let i = 6; i < 24; i++) water.advance(idle);
-  for (const [dx, dy] of ring) assert.ok(water.sample(x + dx, y + dy).lift > 1.5);
-  assert.ok(Math.abs(water.sample(x, y).lift) < 0.25);
+  assert.ok(ripple(0, 0) > 1);
+  // At 0.4 s the same crest has travelled farther sideways than in depth.
+  for (const side of [-1, 1]) {
+    assert.ok(ripple(side * 46, 0) > 7);
+    assert.ok(ripple(0, side * 15) > 5);
+    assert.ok(Math.abs(ripple(0, side * 46)) < 0.1);
+    assert.ok(Math.abs(ripple(side * 80, 0)) < 0.1);
+  }
+  for (let i = 24; i < 48; i++) water.advance(idle);
+  assert.ok(ripple(80, 0) > 4);
   assert.equal(water.fronts.length, 0);
   for (let i = 0; i < 120 && water.active; i++) water.advance(idle);
   assert.equal(water.active, false);
+  assert.equal(ripple(80, 0), 0);
+});
+
+test("ripples drift with the water and displace existing foam without breaking the swell", () => {
+  const width = 390, height = 450, span = 0.62, depth = 0.5;
+  const z = 0.59 / depth;
+  for (const current of [-0.096, 0.096]) {
+    const water = createWaterSurface(width, height, current, span);
+    const flow = createParticleFlow([2 * 46 * z / width, z, 0, 1], current, span);
+    const idle = pointer(0, { active: false });
+    const step = () => {
+      water.advance(idle);
+      flow.advance(idle, width, height, 0, water);
+    };
+    water.splash(0.5, depth);
+    for (let i = 0; i < 24; i++) step();
+    assert.ok(flow.ripple[0] > 5);
+    assert.ok(flow.surface[0] > 1);
+    assert.equal(flow.surface[3], 0);
+    for (let i = 24; i < 48; i++) step();
+    const drift = width * current * 0.8 / (2 * span * z);
+    for (const side of [-1, 1]) {
+      const x = width / 2 + side * 80;
+      assert.ok(water.sample(x + drift, 243).ripple > 4);
+      assert.ok(water.sample(x, 243).ripple < 2);
+    }
+    for (let i = 0; i < 90; i++) step();
+    assert.equal(flow.ripple[0], 0);
+    assert.equal(flow.rippleChanged, false);
+  }
 });
 
 test("holding the pointer creates a shallow depression and pausing preserves the surface", () => {

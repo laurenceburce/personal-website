@@ -4,7 +4,7 @@ import createWaterSurface from "./waterSurface.mjs";
 import createWavePattern from "./wavePattern.mjs";
 
 const SPLASH_SECONDS = 0.64;
-const SPLASH_POINTS = 192;
+const SPLASH_POINTS = 96;
 
 // Reuse this visit's scatter when switching between compact and wide layouts.
 function generatePoints({ rows, columns }, seed) {
@@ -43,17 +43,20 @@ const vertexSource = `
   in vec4 particle;
   in vec4 flow;
   in vec4 surface;
+  in float tapLift;
   out vec4 tint;
 #else
   attribute vec4 particle;
   attribute vec4 flow;
   attribute vec4 surface;
+  attribute float tapLift;
   varying vec4 tint;
 #endif
   uniform float scale, span, light;
   uniform vec4 waves[6]; // x and z frequencies, phase, amplitude
   uniform vec2 viewport;
   uniform vec3 scatter; // parcel spacing and sample index
+  uniform vec3 pick; // normalized tap and half-width of the sample area
   uniform vec4 splash; // normalized impact point, age in seconds, initial angle
   uniform float scroll;
 
@@ -85,33 +88,19 @@ const vertexSource = `
 
   void main() {
     if (splash.w > 0.0) {
-      // Split the existing foam seeds between the spray and the lower rim
-      // of displaced water. Both spread in the same perspective as the sea.
-      float t = splash.z;
-      float seed = fract(2.0 * particle.z);
+      // Only airborne spray leaves the surface. The ripple is carried
+      // by the same parcels as the swell below.
+      float seed = particle.z + 0.5;
       float grain = fract(particle.x * 73.17 + splash.w);
       float angle = splash.w + 6.283185 * particle.w;
       vec2 direction = vec2(cos(angle), 0.38 * sin(angle));
-      vec2 offset;
-      float alpha;
-      if (particle.z < 0.0) {
-        // Stagger takeoff. The tallest drops stay near the centre while
-        // the shorter arcs fan out and fall back into the expanding rim.
-        float age = max(0.0, t - 0.05 * grain);
-        float flight = mix(0.26, ${SPLASH_SECONDS} - 0.05, seed);
-        float speed = (195.0 - 108.0 * seed) * (0.66 + 0.7 * fract(particle.y * 53.31 + splash.w));
-        offset = direction * (6.0 + 7.0 * grain + age * speed);
-        offset.y -= 715.0 * age * (flight - age);
-        gl_PointSize = (4.8 + 4.6 * grain * grain) * scale;
-        alpha = smoothstep(0.0, 0.055, age) * (1.0 - smoothstep(0.72 * flight, flight, age));
-      } else {
-        float radius = 10.0 + t * (165.0 - 65.0 * t);
-        offset = direction * (radius + (seed - 0.5) * (8.0 + 18.0 * t));
-        offset.y -= 5.0 * grain * (1.0 - smoothstep(0.0, 0.32, t));
-        gl_PointSize = (3.2 + 3.8 * grain) * scale;
-        alpha = (0.32 + 0.55 * grain) * (1.0 - smoothstep(0.14, ${SPLASH_SECONDS}, t));
-        alpha *= 0.45 + 0.55 * smoothstep(0.0, 0.08, t);
-      }
+      float age = max(0.0, splash.z - 0.05 * grain);
+      float flight = mix(0.26, ${SPLASH_SECONDS} - 0.05, seed);
+      float speed = (195.0 - 108.0 * seed) * (0.66 + 0.7 * fract(particle.y * 53.31 + splash.w));
+      vec2 offset = direction * (6.0 + 7.0 * grain + age * speed);
+      offset.y -= 715.0 * age * (flight - age);
+      gl_PointSize = (4.8 + 4.6 * grain * grain) * scale;
+      float alpha = smoothstep(0.0, 0.055, age) * (1.0 - smoothstep(0.72 * flight, flight, age));
       vec2 position = splash.xy + offset / viewport;
       gl_Position = vec4(position * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
       vec3 color = mix(vec3(0.52, 0.99, 1.0), vec3(0.0, 0.40, 0.52), light);
@@ -160,7 +149,8 @@ const vertexSource = `
     float limit = viewport.y * 0.20;
     lift *= limit * inversesqrt(limit * limit + lift * lift);
     float weight = smoothstep(0.19, 0.34, depth) * (1.0 - smoothstep(0.78, 1.08, depth));
-    height += lift * z / viewport.y * weight;
+    // A tap rides the local crest and its orbit, without breaking it.
+    height += (lift * weight + tapLift) * z / viewport.y;
     float v = 0.04 + (0.59 - height + scroll) / z;
     gl_Position = vec4(u, 1.0 - 2.0 * v, 0.0, 1.0);
 
@@ -172,7 +162,8 @@ const vertexSource = `
     float size = 1.9 + 2.0 * grain.y + 1.8 * depth;
     front = smoothstep(0.015, 0.12, lift / viewport.y) * weight;
     float current = smoothstep(0.07, 0.75, length(flow.zw / viewport));
-    float glow = 0.16 * current + 0.24 * front;
+    float foam = smoothstep(0.5, 8.0, tapLift);
+    float glow = 0.16 * current + 0.24 * front + 1.1 * foam;
     gl_PointSize = (size + blur + glow) * scale;
     float crest = smoothstep(-0.10, 0.135, height);
     float spark = 0.18 + 0.82 * grain.y * grain.y;
@@ -183,6 +174,7 @@ const vertexSource = `
     float power = spark * (0.35 + 0.9 * crest) * (0.28 + 1.68 * glint * glint);
     // Keep individual glints visible as the current carries them through troughs.
     power += (0.12 * current + 0.13 * front) * spark;
+    power += foam * spark * (0.45 + 0.7 * glint);
     power *= (1.0 - smoothstep(0.81, 1.11, depth)) / (1.0 + 0.095 * blur * blur);
     power *= (1.0 - 0.48 * farBlur) * smoothstep(0.19, 0.215, depth);
     power *= 1.0 - smoothstep(0.55, 0.58, abs(flow.x - 0.5));
@@ -190,6 +182,12 @@ const vertexSource = `
     vec3 cyan = mix(vec3(0.025, 0.38, 0.82), vec3(0.14, 0.98, 1.0), crest);
     vec3 teal = mix(vec3(0.06, 0.33, 0.60), vec3(0.0, 0.60, 0.65), crest);
     tint = vec4(mix(cyan, teal, light), power);
+    if (pick.z > 0.0) {
+      vec2 delta = vec2(0.5 + 0.5 * u, v) - pick.xy;
+      gl_Position = vec4(delta * viewport / pick.z, 0.0, 1.0);
+      gl_PointSize = 1.0;
+      tint = vec4(position.x, depth / 1.11, power, -1.0);
+    }
   }
 `;
 
@@ -203,6 +201,10 @@ const fragmentSource = `
   #define color gl_FragColor
 #endif
   void main() {
+    if (tint.a < 0.0) {
+      color = vec4(tint.rgb, 1.0);
+      return;
+    }
     vec2 d = gl_PointCoord * 2.0 - 1.0;
     float r = dot(d, d);
     float alpha = tint.a * (exp(-4.8 * r) + 0.08 * max(0.0, 1.0 - r));
@@ -236,6 +238,7 @@ function createWebGL(canvas, currentSpeed) {
   const light = uniform("light");
   const scatter = uniform("scatter");
   const splash = uniform("splash");
+  const pick = uniform("pick");
   const splashes = [];
   let water;
   function attribute(name, size) {
@@ -249,9 +252,41 @@ function createWebGL(canvas, currentSpeed) {
   const buffer = attribute("particle", 4);
   const flowBuffer = attribute("flow", 4);
   const surfaceBuffer = attribute("surface", 4);
-  gl.enable(gl.BLEND);
+  const rippleBuffer = attribute("tapLift", 1);
   let current;
   let width, height, layout;
+
+  // A screen point can cover several overlapping crests. Once per tap,
+  // render a small patch with parcel coordinates in place of colour and
+  // choose the closest visible glint. The normal draw clears this pass.
+  const half = 12, patch = 2 * half + 1;
+  const pixels = new Uint8Array(patch * patch * 4);
+  function impact(tap, offset) {
+    gl.disable(gl.BLEND);
+    gl.viewport(0, 0, patch, patch);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform3f(pick, tap.x, tap.y, patch / 2);
+    gl.uniform3f(scatter, 0, 0, 0);
+    gl.drawArrays(gl.POINTS, 0, current.state.length / 4);
+    gl.readPixels(0, 0, patch, patch, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.enable(gl.BLEND);
+    gl.uniform3f(pick, 0, 0, 0);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+
+    let u = tap.x, depth = (tap.y - 0.04) / (1 + offset / 0.59);
+    let best = Infinity;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (!pixels[i + 2]) continue;
+      const dx = (i / 4) % patch - half, dy = Math.floor(i / 4 / patch) - half;
+      const score = dx * dx + dy * dy - 16 * pixels[i + 2] / 255;
+      if (score >= best) continue;
+      best = score;
+      u = pixels[i] / 255;
+      depth = 1.11 * pixels[i + 1] / 255;
+    }
+    water.splash(u, Math.max(0.19, Math.min(1.11, depth)));
+  }
+  gl.enable(gl.BLEND);
   return {
     resize(points, scale, span, nextLayout) {
       layout = nextLayout;
@@ -272,6 +307,8 @@ function createWebGL(canvas, currentSpeed) {
         gl.bufferData(gl.ARRAY_BUFFER, current.state, gl.DYNAMIC_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, surfaceBuffer);
         gl.bufferData(gl.ARRAY_BUFFER, current.surface, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, rippleBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, current.ripple, gl.DYNAMIC_DRAW);
       }
     },
     splash(x, y) {
@@ -279,8 +316,10 @@ function createWebGL(canvas, currentSpeed) {
     },
     draw(pattern, offset, isLight, pointer) {
       if (!width || !height) return;
+      gl.uniform4fv(waves, pattern);
+      gl.uniform1f(scroll, offset);
       for (const tap of splashes) {
-        if (tap.age === 0 && pointer.dt) water.splash(tap.x * width, tap.y * height, offset);
+        if (tap.age === 0 && pointer.dt) impact(tap, offset);
       }
       water.advance(pointer, offset);
       if (current.advance(pointer, width, height, offset, water)) {
@@ -290,10 +329,12 @@ function createWebGL(canvas, currentSpeed) {
           gl.bindBuffer(gl.ARRAY_BUFFER, surfaceBuffer);
           gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.surface);
         }
+        if (current.rippleChanged) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, rippleBuffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, current.ripple);
+        }
       }
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.uniform4fv(waves, pattern);
-      gl.uniform1f(scroll, offset);
       gl.uniform1f(light, isLight ? 1 : 0);
       gl.blendFunc(gl.ONE, isLight ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
       const parcels = current.state.length / 4;
@@ -313,6 +354,7 @@ function createWebGL(canvas, currentSpeed) {
       }
     },
     dispose() {
+      gl.deleteBuffer(rippleBuffer);
       gl.deleteBuffer(surfaceBuffer);
       gl.deleteBuffer(flowBuffer);
       gl.deleteBuffer(buffer);
