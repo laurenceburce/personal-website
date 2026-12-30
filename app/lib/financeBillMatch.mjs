@@ -3,13 +3,15 @@ const genericWords = new Set([
   "payment", "payments", "purchase", "card", "online", "debit", "credit", "fee", "fees",
 ]);
 
-const normalized = (value) => (String(value || "").toLowerCase().match(/[a-z0-9]+/g) || []).join(" ")
-  .replace(/\b(?:chat ?gpt|open ?ai)\b/g, "openai");
+// A bank may use the billing service instead of a subscription's product name.
+export const normalizedBillDescription = (value) => (String(value || "").toLowerCase().match(/[a-z0-9]+/g) || []).join(" ")
+  .replace(/\b(?:chat ?gpt|open ?ai)\b/g, "openai")
+  .replace(/\bgoogle (?:ai plus|one)(?: \d+ (?:gb|tb))?\b/g, "google one");
 
 /** A merchant must identify the bill itself, rather than a category or note. */
 export function billMerchantMatches(description, merchant) {
-  const tokens = normalized(description).split(" ").filter((word) => word.length >= 3 && !genericWords.has(word));
-  const imported = new Set(normalized(merchant).split(" "));
+  const tokens = normalizedBillDescription(description).split(" ").filter((word) => word.length >= 3 && !genericWords.has(word));
+  const imported = new Set(normalizedBillDescription(merchant).split(" "));
   return tokens.length > 0 && tokens.every((word) => imported.has(word));
 }
 

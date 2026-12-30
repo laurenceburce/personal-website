@@ -1,6 +1,6 @@
 import { orderPlanRows } from "./financePlanRowOrder.mjs";
 import { pendingPlanMatch } from "./financePendingPlan.mjs";
-import { billAmountVarianceMatches } from "./financeBillMatch.mjs";
+import { billAmountVarianceMatches, normalizedBillDescription } from "./financeBillMatch.mjs";
 
 // Pure calculations shared by the personal finance views and their tests.
 const DAY_MS = 86_400_000;
@@ -155,8 +155,39 @@ function installmentAmount(total, count, index) {
   );
 }
 
+// Each period ends on its inclusive through date. The bill's regular terms
+// apply after the last period, even when the view starts years later.
+function withMonthlyPeriod(bill, period) {
+  return { ...bill, ...period, dueDays: [period.dueDay] };
+}
+
+export function billAtDate(bill, date) {
+  const period = bill.cadence === "monthly" && bill.monthlyPeriods?.find((item) => date <= item.through);
+  return period ? withMonthlyPeriod(bill, period) : bill;
+}
+
 export function billOccurrences(bill, start, end, salary) {
   if (!validRange(start, end)) return [];
+  if (bill.cadence !== "monthly" || !bill.monthlyPeriods?.length)
+    return fixedBillOccurrences(bill, start, end, salary);
+
+  // Clip by day rather than by month. An upgrade can follow a payment for
+  // the old plan in the same month, with both keeping their own row IDs.
+  const occurrences = [];
+  let from = start;
+  for (const period of bill.monthlyPeriods) {
+    if (period.through < from) continue;
+    const through = period.through < end ? period.through : end;
+    const terms = withMonthlyPeriod(bill, period);
+    for (const row of fixedBillOccurrences(terms, from, through, salary))
+      occurrences.push(period.name ? { ...row, name: period.name } : row);
+    if (through === end) return occurrences;
+    from = addDays(through, 1);
+  }
+  return occurrences.concat(fixedBillOccurrences(bill, from, end, salary));
+}
+
+function fixedBillOccurrences(bill, start, end, salary) {
   if (bill.cadence === "payday") {
     if (!salary || !["biweekly", "semimonthly"].includes(salary.payFrequency))
       return [];
@@ -397,7 +428,7 @@ export function salaryOccurrences(salary, start, end) {
 
 export function getSummary(document, rate, asOf = localDate()) {
   const salary = document.salary || {};
-  const bills = document.bills || [];
+  const bills = (document.bills || []).map((bill) => billAtDate(bill, asOf));
   const allocations = document.allocations || [];
   const monthlyUsd = convert(salary.amount, salary.currency, "USD", rate);
   const monthlyPhp = convert(salary.amount, salary.currency, "PHP", rate);
@@ -551,11 +582,6 @@ function normalizedDescription(value) {
       .toLowerCase()
       .match(/[a-z0-9]+/g) || []
   ).join(" ");
-}
-
-function normalizedBillDescription(value) {
-  // Banks can identify the ChatGPT subscription by its billing merchant.
-  return normalizedDescription(value).replace(/\b(?:chat ?gpt|open ?ai)\b/g, "openai");
 }
 
 // Card purchases often post after their purchase date, sometimes with a bank
@@ -1855,7 +1881,7 @@ export function buildPlanRows(plan, document, rate, options = {}) {
         id: `bill:${bill.id}:${occurrence.date}`,
         billId: bill.id,
         date: occurrence.date,
-        description: bill.name,
+        description: occurrence.name ?? bill.name,
         kind: "expense",
         source: "bill",
         annualPayment: bill.cadence === "annual",

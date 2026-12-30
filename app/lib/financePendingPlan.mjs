@@ -55,6 +55,9 @@ export function pendingPlanMatch(row, transaction) {
   if (!Number.isFinite(Number(row.amount)) || Math.abs(Number(row.amount) - Number(transaction.amount)) >= 0.005 ||
       Math.abs(date(row.date ?? row.transaction_date) - date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date)) > 3 * DAY ||
       !Number.isFinite(date(row.date ?? row.transaction_date)) || !Number.isFinite(date(transaction.date ?? transaction.posting_date ?? transaction.transaction_date))) return false;
+  // Once recorded, a bill arrives here as a posting spec, without row.source.
+  if (row.plannerSource === "bill")
+    return billMerchantMatches(row.description, transaction.merchant ?? transaction.description);
   const planned = words(row.description ?? row.merchant);
   const imported = words(transaction.merchant ?? transaction.description);
   const [shorter, longer] = planned.length <= imported.length ? [planned, imported] : [imported, planned];

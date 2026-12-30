@@ -379,6 +379,28 @@ function planRowOrder(value) {
   });
 }
 
+function monthlyBillPeriods(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 100)
+    throw plannerError("A monthly bill can have at most 100 pricing periods.");
+  let previous = "";
+  return value.map((item) => {
+    const period = object(item, "Monthly bill period");
+    const through = date(period.through, "Bill period end date");
+    if (through <= previous)
+      throw plannerError("Bill period end dates must be in increasing order.");
+    previous = through;
+    if (!Number.isInteger(period.dueDay) || period.dueDay < 1 || period.dueDay > 31)
+      throw plannerError("Bill period due day must be between 1 and 31.");
+    return {
+      through,
+      amount: amount(period.amount, "Bill period amount"),
+      dueDay: period.dueDay,
+      ...(period.name === undefined ? {} : { name: text(period.name, "Bill period name", 120) }),
+    };
+  });
+}
+
 /** Normalize only known fields; never persist arbitrary caller properties. */
 export function validateFinancePlanner(value) {
   const source = object(value, "Planner");
@@ -458,6 +480,7 @@ export function validateFinancePlanner(value) {
           : [...new Set(bill.dueMonths)].sort((a, b) => a - b);
       if (cadence === "annual" && !dueMonths.length)
         throw plannerError("Choose at least one due month for annual bills.");
+      const monthlyPeriods = cadence === "monthly" ? monthlyBillPeriods(bill.monthlyPeriods) : [];
       return {
         name: text(bill.name, "Bill item", 120),
         amount: amount(bill.amount, "Bill amount"),
@@ -465,6 +488,7 @@ export function validateFinancePlanner(value) {
         cadence,
         dueDay,
         dueDays,
+        ...(monthlyPeriods.length ? { monthlyPeriods } : {}),
         savedAmount:
           cadence === "annual"
             ? amount(

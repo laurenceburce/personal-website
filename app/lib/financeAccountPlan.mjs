@@ -1,4 +1,5 @@
 import {
+  billAtDate,
   buildPlanRows,
   convert,
   conversionReceivedAmount,
@@ -86,7 +87,8 @@ export function getFinanceAccountAllocations(
   const funding = new Map(
     summary.annualFunding.map((bill) => [bill.billId, bill]),
   );
-  for (const bill of document.bills || []) {
+  for (const savedBill of document.bills || []) {
+    const bill = billAtDate(savedBill, today);
     if (bill.cadence === "annual") {
       const reserve = funding.get(bill.id);
       role(

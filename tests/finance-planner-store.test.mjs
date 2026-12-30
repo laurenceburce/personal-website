@@ -69,6 +69,25 @@ const document = () => ({
   ],
 });
 
+test("monthly pricing periods round-trip with ordered dates, a valid day and a native price", () => {
+  const input = document();
+  const bill = input.bills[0];
+  Object.assign(bill, { cadence: "monthly", monthlyPeriods: [
+    { through: "2026-12-29", name: "Basic", amount: 6, dueDay: 10 },
+    { through: "2027-03-27", amount: 3.5, dueDay: 30 },
+  ] });
+  const saved = validateFinancePlanner(input);
+  assert.deepEqual(saved.bills[0].monthlyPeriods, bill.monthlyPeriods);
+  assert.deepEqual(validateFinancePlanner(saved), saved);
+  for (const invalid of [{ through: "2026-12-29" }, { through: "2026-02-30" }, { dueDay: 32 }, { amount: -1 }]) {
+    const copy = structuredClone(input);
+    Object.assign(copy.bills[0].monthlyPeriods[1], invalid);
+    assert.throws(() => validateFinancePlanner(copy), /bill period/i);
+  }
+  bill.cadence = "annual";
+  assert.equal(validateFinancePlanner(input).bills[0].monthlyPeriods, undefined);
+});
+
 test("dated bank openings reverse posted native movements through today, including after a plan ends", async () => {
   const planner = document();
   Object.assign(planner.plans[0], {

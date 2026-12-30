@@ -24,11 +24,52 @@ import {
   salaryOccurrences,
 } from "../app/lib/financePlanner.mjs";
 import { getPlanRowOrderId } from "../app/lib/financePlanRowOrder.mjs";
-import { buildAccountPlan } from "../app/lib/financeAccountPlan.mjs";
+import { buildAccountPlan, getFinanceAccountAllocations } from "../app/lib/financeAccountPlan.mjs";
+import { pendingPlanMatch } from "../app/lib/financePendingPlan.mjs";
 import { getLivePlannerAnalytics, withLivePlannerBalances } from "../app/lib/financeLivePlanner.mjs";
 
 const getSummary = (document, rate, asOf = "2026-11-02") =>
   summarize(document, rate, asOf);
+
+test("a monthly upgrade can follow a paid bill in the same month and renew at the regular rate", () => {
+  const bill = { id: "storage", name: "Storage Plus", cadence: "monthly", amount: 12, currency: "USD",
+    dueDay: 28, dueDays: [28], accountId: 7, monthlyPeriods: [
+      { through: "2026-12-29", name: "Storage Basic", amount: 5, dueDay: 18 },
+      { through: "2027-03-27", amount: 3, dueDay: 30 },
+    ] };
+  const document = { salary: { payFrequency: "semimonthly" }, bills: [bill] };
+  const plan = { id: "plan", startDate: "2026-12-01", endDate: "2027-04-30", includeTransactions: true, entries: [] };
+  const accounts = [{ id: 7, type: "credit", currency: "USD", isLinked: true }];
+  const transactions = [{ id: 11, date: "2026-12-21", merchant: "Storage Basic", kind: "expense",
+    currency: "USD", accountId: 7, amount: 5, provider: "plaid" }];
+  const rows = buildPlanRows(plan, document, 60, { today: "2026-12-30", accounts, transactions });
+  assert.deepEqual(rows.filter((row) => row.billId === bill.id).map((row) => [row.date, row.description, row.amount]), [
+    ["2026-12-21", "Storage Basic", 5], ["2026-12-30", "Storage Plus", 3],
+    ["2027-01-30", "Storage Plus", 3], ["2027-02-28", "Storage Plus", 3],
+    ["2027-03-28", "Storage Plus", 12], ["2027-04-28", "Storage Plus", 12],
+  ]);
+  assert.equal(rows.find((row) => row.date === "2026-12-21").matchedForecast.id, "bill:storage:2026-12-18");
+  assert.deepEqual(billOccurrences(bill, "2027-03-27", "2027-03-28").map((row) => row.amount), [12]);
+  assert.equal(billOccurrences(bill, "2028-04-01", "2028-04-30")[0].amount, 12);
+  for (const [asOf, price] of [["2026-12-29", 5], ["2026-12-30", 3], ["2027-03-27", 3], ["2027-03-28", 12]]) {
+    assert.equal(getSummary(document, 60, asOf).billsUsd, price);
+    assert.equal(getFinanceAccountAllocations(document, accounts, 60, asOf)[0].billsPerPayday, price / 2);
+  }
+});
+
+test("Google AI Plus matches Google One card receipts without accepting other Google products", () => {
+  const row = { source: "bill", description: "Google AI Plus (400 GB)", kind: "expense", amount: 8,
+    date: "2027-01-30", currency: "USD", accountId: 7 };
+  const receipt = { kind: "expense", date: "2027-02-01", provider: "plaid", currency: "USD", accountId: 7, amount: 8 };
+  for (const [merchant, expected] of [["Google One", true], ["GOOGLE *Google One", true], ["Google AI Plus", true],
+    ["Google Cloud", false], ["Google Play", false], ["Google", false]]) {
+    const posted = { ...receipt, merchant };
+    assert.equal(forecastMatchesTransaction(row, posted), expected, merchant);
+    assert.equal(pendingPlanMatch(row, { ...posted, pending: true }), expected, merchant);
+    assert.equal(pendingPlanMatch({ ...row, source: undefined, plannerSource: "bill" },
+      { ...posted, pending: true }), expected, merchant);
+  }
+});
 
 function receivedCardPaymentFixture() {
   const today = "2026-12-07";

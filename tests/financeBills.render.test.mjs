@@ -490,6 +490,21 @@ function submitDraft(overrides, props = {}) {
   return { saved, errors };
 }
 
+test("a monthly promotion shows its active price and upcoming change, and survives a bill edit", () => {
+  const monthlyPeriods = [{ through: "2027-03-27", amount: 3, dueDay: 30 }];
+  const bill = { ...baseBill, name: "Plus", amount: 12, cadence: "monthly", dueDay: 28, dueDays: [28], monthlyPeriods };
+  const promo = renderTable([bill], { cadence: "monthly", asOf: "2027-01-01" });
+  assert.match(promo, /\$3\.00/);
+  assert.match(promo, /Day 30/);
+  assert.match(promo, /\$12\.00\/month from Mar 28, 2027/);
+  const regular = renderTable([bill], { cadence: "monthly", asOf: "2027-03-28" });
+  assert.match(regular, /Day 28/);
+  assert.doesNotMatch(regular, /\$3\.00|from Mar 28/);
+  const { saved } = submitDraft({ ...bill, monthlyPayments: "1" }, { bill, asOf: "2027-01-01" });
+  assert.equal(saved.amount, 12);
+  assert.deepEqual(saved.monthlyPeriods, monthlyPeriods);
+});
+
 test("saving a split monthly bill normalizes dates while preserving its total amount", () => {
   const { saved, errors } = submitDraft({});
   assert.deepEqual(errors, []);

@@ -8,6 +8,7 @@ import FinanceAccountSelect, {
 import {
   annualSavingsTarget,
   addDays,
+  billAtDate,
   billDueDays,
   convert,
   formatDate,
@@ -165,7 +166,7 @@ export function DueLabel({ bill, salary, accounts = [], asOf = localDate() }) {
     );
   }
   if (bill.cadence !== "annual") {
-    const days = monthlyDays(bill);
+    const days = monthlyDays(billAtDate(bill, asOf));
     return days.length ? (
       <>
         {days.length > 1 ? "Days" : "Day"} {days.join(" & ")}
@@ -242,6 +243,8 @@ export function BillForm({
     setDraft((current) => ({ ...current, [key]: value }));
   };
   const annual = draft.cadence === "annual";
+  const periods = draft.cadence === "monthly" ? draft.monthlyPeriods : undefined;
+  const regularFrom = periods?.length ? addDays(periods.at(-1).through, 1) : null;
   const cardBilled = annual && accounts.some((account) => Number(account.id) === Number(draft.accountId) && account.type === "credit");
   const payday = draft.cadence === "payday";
   const next = payday ? nextPayday(salary, asOf) : null;
@@ -372,6 +375,7 @@ export function BillForm({
       cadence: draft.cadence,
       dueDay,
       dueDays,
+      ...(periods?.length ? { monthlyPeriods: periods } : {}),
       dueMonths: annual ? months : [],
       paymentMethod: draft.paymentMethod.trim(),
       isAutopay: Boolean(draft.isAutopay),
@@ -381,7 +385,12 @@ export function BillForm({
     <form className="fp-form fb-form" onSubmit={submit}>
       <div className="fb-form-section-heading">
         <h3>Bill details</h3>
-        <p>Start with the name and the amount you pay.</p>
+        {regularFrom && asOf < regularFrom ? (
+          <p>
+            {money(billAtDate(draft, asOf).amount, draft.currency)} per month now.
+            The amount and schedule below apply from {formatDate(regularFrom, { year: "numeric" })}.
+          </p>
+        ) : <p>Start with the name and the amount you pay.</p>}
       </div>
       <Field label="Item">
         <input
@@ -907,7 +916,9 @@ export function BillsTable({
             </tr>
           </thead>
           <tbody>
-            {bills.map((bill, index) => {
+            {bills.map((savedBill, index) => {
+              const bill = billAtDate(savedBill, asOf);
+              const changeDate = bill.through ? addDays(bill.through, 1) : null;
               const days = monthlyDays(bill);
               const target = targets[index];
               const billFunding = funding[index];
@@ -939,6 +950,12 @@ export function BillsTable({
                             ? ` · ${bill.dueMonths.length} installments`
                             : ""}
                         </small>
+                        {changeDate && (
+                          <small className="fb-split-detail">
+                            {money(billAtDate(savedBill, changeDate).amount, bill.currency)}/month
+                            {" from "}{formatDate(changeDate, { year: "numeric" })}
+                          </small>
+                        )}
                         {!annual && !payday && days.length === 2 && (
                           <small className="fb-split-detail">
                             2 payments / month ·{" "}
@@ -1117,7 +1134,7 @@ export function BillsTable({
                     </>
                   )}
                   <td data-label="Due date">
-                    <DueLabel bill={bill} salary={salary} accounts={accounts} asOf={asOf} />
+                    <DueLabel bill={savedBill} salary={salary} accounts={accounts} asOf={asOf} />
                   </td>
                   <td data-label="Auto payment" className={annual ? "fb-extra-detail" : undefined}>
                     <span>{bill.paymentMethod || "—"}</span>
@@ -1164,13 +1181,13 @@ export function BillsTable({
                         icon="edit"
                         className="fp-icon-button"
                         aria-label={`Edit ${bill.name}`}
-                        onClick={() => onEdit(bill)}
+                        onClick={() => onEdit(savedBill)}
                       />
                       <Button
                         icon="trash"
                         className="fp-icon-button"
                         aria-label={`Delete ${bill.name}`}
-                        onClick={() => onDelete(bill)}
+                        onClick={() => onDelete(savedBill)}
                       />
                     </div>
                   </td>

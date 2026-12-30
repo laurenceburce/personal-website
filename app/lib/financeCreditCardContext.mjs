@@ -42,7 +42,7 @@ export function getFinanceCreditCardContext(document, account, today = localDate
             (plan?.restart?.version === 1 && chargeDate <= plan.restart.date)) return [];
         return [{ date: chargeDate,
           amount: knownMoney(override?.amount ?? bill.amount) ? roundMoney(Number(override?.amount ?? occurrence.amount)) : null,
-          name: typeof override?.description === "string" && override.description.trim() ? override.description : bill.name }];
+          name: typeof override?.description === "string" && override.description.trim() ? override.description : occurrence.name ?? bill.name }];
       }).sort((first, second) => first.date.localeCompare(second.date))[0];
       return { billId: bill.id, name: next?.name || bill.name, currency: bill.currency,
         amount: next?.amount ?? null, date: next?.date || null, cadence: scheduleLabel(bill.cadence) };

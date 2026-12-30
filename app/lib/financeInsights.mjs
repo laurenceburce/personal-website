@@ -199,7 +199,7 @@ export function getFinanceInsights({
       billOccurrences(bill, monthStart, end, document.salary).map(
         (occurrence) => ({
           ...occurrence,
-          name: bill.name,
+          name: occurrence.name ?? bill.name,
           cadence: bill.cadence,
           paymentMethod: bill.paymentMethod,
           isAutopay: bill.isAutopay,
